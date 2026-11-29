@@ -1,4 +1,4 @@
-# COSAP-NX v0.3.0
+# COSAP-NX v0.4.0
 
 A COSAP-like Python API for building NGS pipelines, with Nextflow running them instead of Snakemake.
 
@@ -63,10 +63,10 @@ More in [examples/](examples/) and the [user guide](docs/USER_GUIDE.md).
 
 | Step | Stage | Tools that run for real |
 |------|-------|-------------------------|
-| `Trimmer(input_step)` | trim | (none yet) |
+| `Trimmer(input_step)` | trim | fastp |
 | `Mapper(library, input_step, params)` | mapping | `bwa`, `bwa2` |
-| `MDUP(input_step, spark=True)` | mdup | (none yet) |
-| `Recalibrator(input_step)` | calibrate | (none yet) |
+| `MDUP(input_step, spark=True, duplicate_handling_method="delete")` | mdup | Picard MarkDuplicates, GATK MarkDuplicatesSpark |
+| `Recalibrator(input_step, bed_file=None)` | calibrate | GATK BQSR |
 | `VariantCaller(library, germline, tumor, params, gvcf)` | variant_calling | `deepvariant`, `haplotypecaller` |
 
 Any other step or tool can already be put in a pipeline and tested with `-stub-run`, which runs placeholders instead of tools. A normal run stops and tells you which tool isn't supported yet.
@@ -97,7 +97,10 @@ comparator.draw_venn_diagram(output_file="venn.png")
 workdir/
   params.json
   results/
+    fastq/fastp/trimmed_<step>_{1,2}.fastq.gz
     bam/<mapper>/<step>.bam(.bai)
+    bam/mdup/mdup_<step>.bam(.bai)
+    bam/calibrate/calibrated_<step>.bam(.bai)
     vcf/<caller>/<step>.vcf.gz(.tbi)      # .g.vcf.gz with gvcf=True
     variants.json
     comparison/<sample>/                  # with compare=True
@@ -123,6 +126,7 @@ nextflow run nf/main.nf -params-file workdir/params.json -stub-run
 - `bwa`: BWA index files (`bwa index <ref>`).
 - `bwa2`: BWA-MEM2 index files (`bwa-mem2 index <ref>`).
 - `haplotypecaller`: a sequence dictionary (`<ref>.dict` or `<base>.dict`).
+- `Recalibrator`: known sites VCFs (e.g. dbSNP, Mills, 1000G) with a `.tbi` or `.idx`, given as `Pipeline(known_sites=[...])`.
 - BAM inputs need a `.bai`.
 
 ## Tests
@@ -159,6 +163,7 @@ cosap-nx/
 
 ## Version history
 
+- **v0.4.0**: Real trimming (fastp), duplicate marking (Picard, MarkDuplicatesSpark) and BQSR, with known sites from the API.
 - **v0.3.0**: COSAP-style step graph (Trimmer, Mapper, MDUP, Recalibrator, VariantCaller with germline/tumor), many steps per stage in one run, BWA-MEM2, automatic comparison after a run.
 - **v0.2.0**: VariantComparator and HaplotypeCaller.
 - **v0.1.2**: FASTQ input with BWA-MEM.

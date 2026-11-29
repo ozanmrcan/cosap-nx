@@ -116,7 +116,22 @@ mutect = VariantCaller(library="mutect", germline=preprocess(normal_reads, "norm
                        tumor=preprocess(tumor_reads, "tumor"))
 ```
 
-The step waits until both samples are ready. Trimming, duplicate marking, BQSR and Mutect2 are not ported yet, so this pipeline only runs with `-stub-run` for now (see below).
+The step waits until both samples are ready. Trimming, duplicate marking and BQSR run for real, Mutect2 is not ported yet, so this pipeline only runs with `-stub-run` for now (see below).
+
+The same chain works for germline callers too (it's COSAP's default germline pipeline):
+
+```python
+caller = VariantCaller(library="haplotypecaller", germline=preprocess(reads, "sample"))
+```
+
+BQSR needs known sites, given to the pipeline like the reference:
+
+```python
+pipeline = Pipeline(ref_fasta="/refs/ref.fasta",
+                    known_sites=["/refs/dbsnp_138.hg19.vcf.gz", "/refs/Mills_and_1000G_gold_standard.indels.hg19.vcf.gz"])
+```
+
+Each needs a `.tbi` or `.idx` next to it. `Recalibrator(bed_file=...)` limits BQSR to the regions in the bed, and ApplyBQSR then writes only the reads inside them. `MDUP` removes duplicates by default, as in COSAP; `duplicate_handling_method="mark"` only flags them.
 
 ---
 
@@ -164,7 +179,10 @@ analysis/
   params.json
   work/                      Nextflow's task folders, can be deleted after a run
   results/
+    fastq/fastp/             trimmed reads + fastp report
     bam/<mapper>/
+    bam/mdup/                with the duplicate metrics
+    bam/calibrate/           with the recalibration table
     vcf/<caller>/
     variants.json            every VCF with mapper, caller and sample
     comparison/<sample>/     with compare=True

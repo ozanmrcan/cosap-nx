@@ -5,6 +5,15 @@ All notable changes to COSAP-NX will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-11-29
+
+### Added
+- Trimming with fastp (`Trimmer`)
+- Duplicate marking with Picard MarkDuplicates or GATK MarkDuplicatesSpark (`MDUP(spark=)`), `duplicate_handling_method` like COSAP
+- BQSR with GATK BaseRecalibrator + ApplyBQSR (`Recalibrator(bed_file=)`)
+- `Pipeline(known_sites=)` / `set_known_sites()` for the BQSR known sites
+- Slow test runs COSAP's default chain (BWA -> MDUP -> BQSR -> HaplotypeCaller) next to plain BWA -> HaplotypeCaller
+
 ## [0.3.0] - 2026-11-22
 
 ### Added

@@ -40,7 +40,8 @@ def results(tmp_path_factory):
     """
     BAM -> DeepVariant/HaplotypeCaller, FASTQ -> BWA/BWA2 -> DeepVariant/HaplotypeCaller,
     FASTQ -> fastp -> BWA -> HaplotypeCaller, FASTQ -> BWA -> MDUP (Picard/Spark) and
-    FASTQ -> BWA -> BQSR (with and without bed) in one run.
+    FASTQ -> BWA -> BQSR (with and without bed), and FASTQ -> BWA -> HaplotypeCaller next to
+    COSAP's default chain FASTQ -> BWA -> MDUP -> BQSR -> HaplotypeCaller in one run.
     """
     bam = BamReader(str(BAM), name=f"{SAMPLE}_bam")
     reads = [
@@ -59,6 +60,12 @@ def results(tmp_path_factory):
         FastqReader(str(DUP_R1), read=1, name=f"{SAMPLE}_10p1mb"),
         FastqReader(str(DUP_R2), read=2, name=f"{SAMPLE}_10p1mb"),
     ])
+    # Same reads under their own name again, so the two HaplotypeCaller labels don't clash
+    chain_bwa = Mapper(library="bwa", params={"read_groups": {"SM": SAMPLE}}, input_step=[
+        FastqReader(str(DUP_R1), read=1, name=f"{SAMPLE}_10p1mb_chain"),
+        FastqReader(str(DUP_R2), read=2, name=f"{SAMPLE}_10p1mb_chain"),
+    ])
+    chain = Recalibrator(input_step=MDUP(input_step=chain_bwa))
 
     pipeline = (
         Pipeline(ref_fasta=str(REF), known_sites=[str(p) for p in KNOWN_SITES])
@@ -74,6 +81,8 @@ def results(tmp_path_factory):
         .add(MDUP(input_step=dup_bwa, name="picard_mark", spark=False, duplicate_handling_method="mark"))
         .add(Recalibrator(input_step=dup_bwa, name="bqsr"))
         .add(Recalibrator(input_step=dup_bwa, name="bqsr_bed", bed_file=str(BED)))
+        .add(VariantCaller(library="haplotypecaller", germline=dup_bwa))
+        .add(VariantCaller(library="haplotypecaller", germline=chain))
     )
     workdir = tmp_path_factory.mktemp("work")
     params = pipeline.build(workdir=str(workdir), cpus=8, memory="12 GB")
@@ -192,3 +201,15 @@ def test_comparison_per_sample(results):
 
     assert len(overlap) == 6
     assert overlap["bwa2_deepvariant_vs_bwa_deepvariant"]["jaccard_similarity"] == 1.0
+
+
+def test_preprocessing_chain(results):
+    plain = results / "vcf" / "haplotypecaller" / f"{SAMPLE}_10p1mb_bwa_haplotypecaller.vcf.gz"
+    chain = results / "vcf" / "haplotypecaller" / f"{SAMPLE}_10p1mb_chain_bwa_haplotypecaller.vcf.gz"
+
+    assert (results / "bam" / "calibrate" / f"calibrated_{SAMPLE}_10p1mb_chain_bwa.bam").exists()
+    assert count_records(plain) == 249
+    assert f1_vs_truth(results, f"{SAMPLE}_10p1mb", "bwa_haplotypecaller") == 0.9362
+    # MDUP + BQSR find the one truth indel plain misses (10008921 C>CA) and add one false positive
+    assert count_records(chain) == 251
+    assert f1_vs_truth(results, f"{SAMPLE}_10p1mb_chain", "bwa_haplotypecaller") == 0.9364

@@ -50,7 +50,7 @@ Every step has a `name`. If you don't give one, it is built from the input's nam
 Trimmer(input_step: List[FastqReader], name: str = None)
 ```
 
-Read trimming (fastp in COSAP). Default name: the sample name. Not supported in real runs yet.
+Read trimming with fastp, as in COSAP (no options). Default name: the sample name.
 
 ### Mapper
 
@@ -69,18 +69,18 @@ Default name: `<input>_<library>`, e.g. `sample_bwa`.
 ### MDUP
 
 ```python
-MDUP(input_step: Union[Mapper, BamReader], name: str = None, spark: bool = True)
+MDUP(input_step: Union[Mapper, BamReader], name: str = None, spark: bool = True, duplicate_handling_method: str = "delete")
 ```
 
-Duplicate marking. `spark=True` is GATK MarkDuplicatesSpark, `False` is Picard MarkDuplicates, as in COSAP. Keeps its input's name. Not supported in real runs yet.
+Duplicate marking. `spark=True` is GATK MarkDuplicatesSpark, `False` is Picard MarkDuplicates, as in COSAP. `duplicate_handling_method="delete"` removes duplicates (COSAP's default), anything else only flags them. Keeps its input's name. The input BAM must be coordinate-sorted.
 
 ### Recalibrator
 
 ```python
-Recalibrator(input_step: Union[MDUP, Mapper, BamReader], name: str = None)
+Recalibrator(input_step: Union[MDUP, Mapper, BamReader], name: str = None, bed_file: str = None)
 ```
 
-Base quality score recalibration (GATK BQSR). Keeps its input's name. Not supported in real runs yet.
+Base quality score recalibration (GATK BaseRecalibrator + ApplyBQSR). Uses the pipeline's `known_sites`. With `bed_file`, both run only on those regions and the output BAM only has the reads inside them. Keeps its input's name.
 
 ### VariantCaller
 
@@ -110,8 +110,10 @@ At least one of `germline` and `tumor` is required. Default name: the input name
 ## Pipeline
 
 ```python
-Pipeline(ref_fasta: str = None)
+Pipeline(ref_fasta: str = None, known_sites: List[str] = [])
 ```
+
+`known_sites` are the VCFs BQSR uses (e.g. dbSNP, Mills, 1000G), each with a `.tbi` or `.idx`. Only needed with a `Recalibrator`.
 
 ### `add(step) -> Pipeline`
 
@@ -121,9 +123,13 @@ Adds a step. Steps it reads from are included automatically, so adding only the 
 
 Sets the reference fasta.
 
+### `set_known_sites(known_sites) -> Pipeline`
+
+Sets the known sites VCFs for BQSR.
+
 ### `build(workdir: str, cpus: int = 4, memory: str = "8 GB") -> str`
 
-Checks the inputs, `<ref>` and `<ref>.fai`, then writes `<workdir>/params.json` and returns its path. `cpus` and `memory` are used for every step. Nextflow's local executor refuses tasks that ask for more than the machine has.
+Checks the inputs, `<ref>`, `<ref>.fai` and the known sites (required if there is a `Recalibrator`), then writes `<workdir>/params.json` and returns its path. `cpus` and `memory` are used for every step. Nextflow's local executor refuses tasks that ask for more than the machine has.
 
 ```python
 pipeline = Pipeline(ref_fasta="ref.fasta")
@@ -199,10 +205,10 @@ What `build()` writes and `nf/main.nf` reads:
 
 ```json
 {
-  "version": "0.3.0",
+  "version": "0.4.0",
   "outdir": "/path/workdir/results",
   "defaults": {"cpus": 4, "memory": "8 GB"},
-  "references": {"fasta": "/refs/ref.fasta"},
+  "references": {"fasta": "/refs/ref.fasta", "known_sites": ["/refs/dbsnp_138.hg19.vcf.gz"]},
   "inputs": {
     "sample": {"type": "fastq", "r1": "...", "r2": "..."}
   },
