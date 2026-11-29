@@ -72,6 +72,7 @@ def test_somatic_preprocessing_chain(tmp_path):
     results = stub_run(pipeline, tmp_path)
 
     assert (results / "fastq" / "fastp" / "trimmed_normal_1.fastq.gz").exists()
+    assert (results / "bam" / "mdup" / "mdup_normal_bwa.bam").exists()
     # The placeholder writes "<tool> on: <input files>", normal first
     mutect = results / "variant_calling" / "normal_bwa_tumor_bwa_mutect.vcf"
     assert mutect.read_text().strip() == "mutect on: normal_bwa.bam tumor_bwa.bam"

@@ -90,7 +90,12 @@ def test_somatic_preprocessing_chain(files, tmp_path):
 
     assert config["trim"]["normal"]["library"] == "fastp"
     assert config["mapping"]["normal_bwa"]["input"] == "trim/normal"
-    assert config["mdup"]["normal_bwa"] == {"input": "mapping/normal_bwa", "spark": True}
+    assert config["mdup"]["normal_bwa"] == {
+        "input": "mapping/normal_bwa",
+        "library": "markduplicates",
+        "spark": True,
+        "duplicate_handling_method": "delete",
+    }
     assert config["calibrate"]["tumor_bwa"]["input"] == "mdup/tumor_bwa"
     assert config["variant_calling"]["normal_bwa_tumor_bwa_mutect"]["normal"] == "calibrate/normal_bwa"
     assert config["variant_calling"]["normal_bwa_tumor_bwa_mutect"]["tumor"] == "calibrate/tumor_bwa"

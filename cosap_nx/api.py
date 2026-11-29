@@ -150,11 +150,14 @@ class Mapper:
 class MDUP:
     """
     Duplicate marking. spark=True uses GATK MarkDuplicatesSpark, False uses Picard.
+    duplicate_handling_method="delete" removes duplicates (COSAP's default),
+    anything else only flags them.
     """
 
     input_step: Union[Mapper, BamReader]
     name: Optional[str] = None
     spark: bool = True
+    duplicate_handling_method: str = "delete"
 
     STAGE: ClassVar[str] = "mdup"
 
@@ -166,7 +169,12 @@ class MDUP:
         return {"input": self.input_step}
 
     def _config(self) -> Dict[str, Any]:
-        return {"spark": self.spark}
+        # Picard or Spark is chosen by spark, not by library (same as COSAP)
+        return {
+            "library": "markduplicates",
+            "spark": self.spark,
+            "duplicate_handling_method": self.duplicate_handling_method,
+        }
 
 
 @dataclass

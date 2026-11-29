@@ -7,7 +7,7 @@
  * names the step(s) it reads from as "stage/name". Stages run in a fixed order,
  * each stage can hold any number of steps.
  *
- * Tools with a real process: fastp, bwa, bwa2, deepvariant, haplotypecaller.
+ * Tools with a real process: fastp, bwa, bwa2, markduplicates, deepvariant, haplotypecaller.
  * Everything else uses the placeholder STEP process and only runs with -stub-run.
  */
 
@@ -18,12 +18,13 @@ import groovy.json.JsonOutput
 include { FASTP           } from './modules/fastp'
 include { BWA             } from './modules/bwa'
 include { BWA2            } from './modules/bwa2'
+include { MARKDUPLICATES  } from './modules/markduplicates'
 include { DEEPVARIANT     } from './modules/deepvariant'
 include { HAPLOTYPECALLER } from './modules/haplotypecaller'
 
 include { STEP as TRIM_STUB     } from './modules/step'
 include { STEP as MAPPING_STUB  } from './modules/step'
-include { STEP as MDUP          } from './modules/step'
+include { STEP as MDUP_STUB     } from './modules/step'
 include { STEP as CALIBRATE     } from './modules/step'
 include { STEP as CALLING_STUB  } from './modules/step'
 include { STEP as MSI           } from './modules/step'
@@ -75,6 +76,7 @@ def link(stage, done) {
                 cpus   : spec.cpus,
                 memory : spec.memory,
                 spark  : spec.spark,
+                duplicate_handling_method: spec.duplicate_handling_method,
                 gvcf   : spec.gvcf ?: false,
                 // labels carried forward, the comparator needs mapper + caller
                 sample : up.input?.sample ?: up.normal?.sample,
@@ -109,7 +111,8 @@ def inputFiles(name, s) {
 workflow {
     def STAGES = ['trim', 'mapping', 'mdup', 'calibrate', 'variant_calling', 'msi', 'genefusion']
     // Tools with a real process, per stage
-    def TOOLS = [trim: ['fastp'], mapping: ['bwa', 'bwa2'], variant_calling: ['deepvariant', 'haplotypecaller']]
+    def TOOLS = [trim: ['fastp'], mapping: ['bwa', 'bwa2'], mdup: ['markduplicates'],
+                 variant_calling: ['deepvariant', 'haplotypecaller']]
 
     // Check the graph before running anything
     def known = params.inputs.keySet().collect { "inputs/${it}".toString() }
@@ -157,7 +160,15 @@ workflow {
         .mix(MAPPING_STUB(mapping.other))
     done = done.mix(asRef(mapped))
 
-    done = done.mix(asRef(MDUP(link('mdup', done))))
+    // Picard or Spark is picked inside the module by meta.spark, like COSAP
+    def mdup = link('mdup', done).branch { meta, files ->
+        markduplicates: meta.library == 'markduplicates'
+        other         : true
+    }
+    def marked = MARKDUPLICATES(mdup.markduplicates).bam
+        .mix(MDUP_STUB(mdup.other))
+    done = done.mix(asRef(marked))
+
     done = done.mix(asRef(CALIBRATE(link('calibrate', done))))
 
     def calling = link('variant_calling', done).branch { meta, files ->

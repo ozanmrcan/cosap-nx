@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from conftest import TRUTH_VCF
-from cosap_nx import BamReader, FastqReader, Mapper, Pipeline, PipelineRunner, Trimmer, VariantCaller
+from cosap_nx import MDUP, BamReader, FastqReader, Mapper, Pipeline, PipelineRunner, Trimmer, VariantCaller
 
 # One full Nextflow run on the chr20 inputs in ../data. Run with: pytest -m slow
 
@@ -15,6 +15,10 @@ REF = INPUTS / "refs" / "ucsc.hg19.chr20.unittest.fasta"
 BAM = INPUTS / "bam" / "NA12878_S1.chr20.10_10p1mb.bam"
 FASTQ_R1 = INPUTS / "fastq" / "NA12878_chr20_R1.fastq.gz"
 FASTQ_R2 = INPUTS / "fastq" / "NA12878_chr20_R2.fastq.gz"
+# All reads of BAM above, pulled out with samtools fastq. The BAM itself is from bwa 0.6.1
+# and MarkDuplicates can't read it, so these go through our BWA first.
+DUP_R1 = INPUTS / "fastq" / "NA12878_chr20_10p1mb_R1.fastq.gz"
+DUP_R2 = INPUTS / "fastq" / "NA12878_chr20_10p1mb_R2.fastq.gz"
 SAMPLE = "NA12878_chr20"
 
 pytestmark = [
@@ -28,8 +32,8 @@ pytestmark = [
 @pytest.fixture(scope="module")
 def results(tmp_path_factory):
     """
-    BAM -> DeepVariant/HaplotypeCaller, FASTQ -> BWA/BWA2 -> DeepVariant/HaplotypeCaller
-    and FASTQ -> fastp -> BWA -> HaplotypeCaller in one run.
+    BAM -> DeepVariant/HaplotypeCaller, FASTQ -> BWA/BWA2 -> DeepVariant/HaplotypeCaller,
+    FASTQ -> fastp -> BWA -> HaplotypeCaller and FASTQ -> BWA -> MDUP (Picard/Spark) in one run.
     """
     bam = BamReader(str(BAM), name=f"{SAMPLE}_bam")
     reads = [
@@ -44,6 +48,10 @@ def results(tmp_path_factory):
         FastqReader(str(FASTQ_R2), read=2, name=f"{SAMPLE}_fastp"),
     ])
     fastp_bwa = Mapper(library="bwa", input_step=trimmed, params={"read_groups": {"SM": SAMPLE}})
+    dup_bwa = Mapper(library="bwa", params={"read_groups": {"SM": SAMPLE}}, input_step=[
+        FastqReader(str(DUP_R1), read=1, name=f"{SAMPLE}_10p1mb"),
+        FastqReader(str(DUP_R2), read=2, name=f"{SAMPLE}_10p1mb"),
+    ])
 
     pipeline = (
         Pipeline(ref_fasta=str(REF))
@@ -54,6 +62,9 @@ def results(tmp_path_factory):
         .add(VariantCaller(library="deepvariant", germline=bwa2, params={"model_type": "WGS"}))
         .add(VariantCaller(library="haplotypecaller", germline=bwa2))
         .add(VariantCaller(library="haplotypecaller", germline=fastp_bwa))
+        .add(MDUP(input_step=dup_bwa, name="spark"))
+        .add(MDUP(input_step=dup_bwa, name="picard", spark=False))
+        .add(MDUP(input_step=dup_bwa, name="picard_mark", spark=False, duplicate_handling_method="mark"))
     )
     workdir = tmp_path_factory.mktemp("work")
     params = pipeline.build(workdir=str(workdir), cpus=8, memory="12 GB")
@@ -66,6 +77,20 @@ def count_records(vcf, pass_only=False):
         cmd[2:2] = ["-f", "PASS"]
     out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
     return len(out.splitlines())
+
+
+def count_reads(bam, flag=None):
+    cmd = ["samtools", "view", "-c", str(bam)]
+    if flag:
+        cmd[3:3] = ["-f", flag]
+    return int(subprocess.run(cmd, capture_output=True, text=True, check=True).stdout)
+
+
+def dup_metrics(path):
+    # The table row under the LIBRARY header, same layout for Picard and Spark
+    lines = path.read_text().splitlines()
+    i = next(i for i, line in enumerate(lines) if line.startswith("LIBRARY"))
+    return dict(zip(lines[i].split("\t"), lines[i + 1].split("\t")))
 
 
 def f1_vs_truth(results, sample, pipeline):
@@ -123,6 +148,24 @@ def test_fastp_haplotypecaller(results):
     assert (results / "fastq" / "fastp" / f"trimmed_{SAMPLE}_fastp_1.fastq.gz").exists()
     assert count_records(vcf) == 16
     assert f1_vs_truth(results, f"{SAMPLE}_fastp", "bwa_haplotypecaller") == 0.1013
+
+
+def test_markduplicates(results):
+    mdup = results / "bam" / "mdup"
+
+    # Picard and Spark find the same duplicates
+    picard = dup_metrics(mdup / "mdup_picard.bam_metrics")
+    assert picard == dup_metrics(mdup / "mdup_spark.bam_metrics")
+    assert picard["READ_PAIR_DUPLICATES"] == "99"
+    assert picard["UNPAIRED_READ_DUPLICATES"] == "23"
+
+    # Spark also removes the 23 unmapped mates of the unpaired duplicates
+    assert count_reads(mdup / "mdup_picard.bam") == 51480
+    assert count_reads(mdup / "mdup_spark.bam") == 51457
+
+    # Mark only: nothing removed, 99 * 2 + 23 reads flagged
+    assert count_reads(mdup / "mdup_picard_mark.bam") == 51701
+    assert count_reads(mdup / "mdup_picard_mark.bam", flag="1024") == 221
 
 
 def test_comparison_per_sample(results):
