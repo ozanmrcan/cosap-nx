@@ -7,7 +7,7 @@
  * names the step(s) it reads from as "stage/name". Stages run in a fixed order,
  * each stage can hold any number of steps.
  *
- * Tools with a real process: fastp, bwa, bwa2, markduplicates, deepvariant, haplotypecaller.
+ * Tools with a real process: fastp, bwa, bwa2, markduplicates, bqsr, deepvariant, haplotypecaller.
  * Everything else uses the placeholder STEP process and only runs with -stub-run.
  */
 
@@ -19,13 +19,14 @@ include { FASTP           } from './modules/fastp'
 include { BWA             } from './modules/bwa'
 include { BWA2            } from './modules/bwa2'
 include { MARKDUPLICATES  } from './modules/markduplicates'
+include { BQSR            } from './modules/bqsr'
 include { DEEPVARIANT     } from './modules/deepvariant'
 include { HAPLOTYPECALLER } from './modules/haplotypecaller'
 
 include { STEP as TRIM_STUB     } from './modules/step'
 include { STEP as MAPPING_STUB  } from './modules/step'
 include { STEP as MDUP_STUB     } from './modules/step'
-include { STEP as CALIBRATE     } from './modules/step'
+include { STEP as CALIBRATE_STUB } from './modules/step'
 include { STEP as CALLING_STUB  } from './modules/step'
 include { STEP as MSI           } from './modules/step'
 include { STEP as GENEFUSION    } from './modules/step'
@@ -77,6 +78,7 @@ def link(stage, done) {
                 memory : spec.memory,
                 spark  : spec.spark,
                 duplicate_handling_method: spec.duplicate_handling_method,
+                bed_file: spec.bed_file,
                 gvcf   : spec.gvcf ?: false,
                 // labels carried forward, the comparator needs mapper + caller
                 sample : up.input?.sample ?: up.normal?.sample,
@@ -111,7 +113,7 @@ def inputFiles(name, s) {
 workflow {
     def STAGES = ['trim', 'mapping', 'mdup', 'calibrate', 'variant_calling', 'msi', 'genefusion']
     // Tools with a real process, per stage
-    def TOOLS = [trim: ['fastp'], mapping: ['bwa', 'bwa2'], mdup: ['markduplicates'],
+    def TOOLS = [trim: ['fastp'], mapping: ['bwa', 'bwa2'], mdup: ['markduplicates'], calibrate: ['bqsr'],
                  variant_calling: ['deepvariant', 'haplotypecaller']]
 
     // Check the graph before running anything
@@ -129,11 +131,21 @@ workflow {
         }
     }
 
+    if (stageSteps('calibrate') && !params.references.known_sites) {
+        error "calibrate: BQSR needs known sites, add references.known_sites"
+    }
+
     // Reference fasta plus everything next to it (.fai, .dict, bwa index)
     def fasta_path = file(params.references.fasta, checkIfExists: !workflow.stubRun)
     def fasta = Channel.value(fasta_path)
     def ref_index = Channel.value(
         files("${fasta_path}.*") + files("${fasta_path.parent}/${fasta_path.baseName}.dict")
+    )
+    // Known sites for BQSR (dbSNP, Mills, 1000G...) with their .tbi/.idx
+    def known_sites = Channel.value(
+        (params.references.known_sites ?: []).collectMany { vcf ->
+            [file(vcf, checkIfExists: !workflow.stubRun)] + files("${vcf}.{tbi,idx}")
+        }
     )
 
     def done = Channel.fromList(
@@ -169,7 +181,15 @@ workflow {
         .mix(MDUP_STUB(mdup.other))
     done = done.mix(asRef(marked))
 
-    done = done.mix(asRef(CALIBRATE(link('calibrate', done))))
+    def calibrate = link('calibrate', done).branch { meta, files ->
+        bqsr : meta.library == 'bqsr'
+        other: true
+    }
+    // The bed file is optional, [] when not given
+    def bqsr_in = calibrate.bqsr.map { meta, files -> [meta, files, meta.bed_file ? file(meta.bed_file) : []] }
+    def calibrated = BQSR(bqsr_in, fasta, ref_index, known_sites).bam
+        .mix(CALIBRATE_STUB(calibrate.other))
+    done = done.mix(asRef(calibrated))
 
     def calling = link('variant_calling', done).branch { meta, files ->
         deepvariant    : meta.library == 'deepvariant'

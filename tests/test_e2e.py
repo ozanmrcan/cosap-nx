@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from conftest import TRUTH_VCF
-from cosap_nx import MDUP, BamReader, FastqReader, Mapper, Pipeline, PipelineRunner, Trimmer, VariantCaller
+from cosap_nx import MDUP, BamReader, FastqReader, Mapper, Pipeline, PipelineRunner, Recalibrator, Trimmer, VariantCaller
 
 # One full Nextflow run on the chr20 inputs in ../data. Run with: pytest -m slow
 
@@ -20,6 +20,12 @@ FASTQ_R2 = INPUTS / "fastq" / "NA12878_chr20_R2.fastq.gz"
 DUP_R1 = INPUTS / "fastq" / "NA12878_chr20_10p1mb_R1.fastq.gz"
 DUP_R2 = INPUTS / "fastq" / "NA12878_chr20_10p1mb_R2.fastq.gz"
 SAMPLE = "NA12878_chr20"
+# chr20 slices of COSAP's hg19 known sites, for BQSR
+KNOWN_SITES = [
+    INPUTS / "refs" / "known_sites" / f"{name}.hg19.chr20.vcf.gz"
+    for name in ["Mills_and_1000G_gold_standard.indels", "dbsnp_138", "1000G_phase1.snps.high_confidence"]
+]
+BED = INPUTS / "bed" / "test_nist.b37_chr20_100kbp_at_10mb.bed"
 
 pytestmark = [
     pytest.mark.slow,
@@ -33,7 +39,8 @@ pytestmark = [
 def results(tmp_path_factory):
     """
     BAM -> DeepVariant/HaplotypeCaller, FASTQ -> BWA/BWA2 -> DeepVariant/HaplotypeCaller,
-    FASTQ -> fastp -> BWA -> HaplotypeCaller and FASTQ -> BWA -> MDUP (Picard/Spark) in one run.
+    FASTQ -> fastp -> BWA -> HaplotypeCaller, FASTQ -> BWA -> MDUP (Picard/Spark) and
+    FASTQ -> BWA -> BQSR (with and without bed) in one run.
     """
     bam = BamReader(str(BAM), name=f"{SAMPLE}_bam")
     reads = [
@@ -54,7 +61,7 @@ def results(tmp_path_factory):
     ])
 
     pipeline = (
-        Pipeline(ref_fasta=str(REF))
+        Pipeline(ref_fasta=str(REF), known_sites=[str(p) for p in KNOWN_SITES])
         .add(VariantCaller(library="deepvariant", germline=bam, params={"model_type": "WGS"}))
         .add(VariantCaller(library="haplotypecaller", germline=bam))
         .add(VariantCaller(library="deepvariant", germline=bwa, params={"model_type": "WGS"}))
@@ -65,6 +72,8 @@ def results(tmp_path_factory):
         .add(MDUP(input_step=dup_bwa, name="spark"))
         .add(MDUP(input_step=dup_bwa, name="picard", spark=False))
         .add(MDUP(input_step=dup_bwa, name="picard_mark", spark=False, duplicate_handling_method="mark"))
+        .add(Recalibrator(input_step=dup_bwa, name="bqsr"))
+        .add(Recalibrator(input_step=dup_bwa, name="bqsr_bed", bed_file=str(BED)))
     )
     workdir = tmp_path_factory.mktemp("work")
     params = pipeline.build(workdir=str(workdir), cpus=8, memory="12 GB")
@@ -166,6 +175,15 @@ def test_markduplicates(results):
     # Mark only: nothing removed, 99 * 2 + 23 reads flagged
     assert count_reads(mdup / "mdup_picard_mark.bam") == 51701
     assert count_reads(mdup / "mdup_picard_mark.bam", flag="1024") == 221
+
+
+def test_bqsr(results):
+    calibrated = results / "bam" / "calibrate"
+
+    assert (calibrated / "calibration_table_bqsr.table").exists()
+    assert count_reads(calibrated / "calibrated_bqsr.bam") == 51701
+    # With a bed file ApplyBQSR only writes the reads inside it
+    assert count_reads(calibrated / "calibrated_bqsr_bed.bam") == 4725
 
 
 def test_comparison_per_sample(results):

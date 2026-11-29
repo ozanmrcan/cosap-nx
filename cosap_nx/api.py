@@ -180,11 +180,13 @@ class MDUP:
 @dataclass
 class Recalibrator:
     """
-    Base quality score recalibration (GATK BQSR).
+    Base quality score recalibration (GATK BaseRecalibrator + ApplyBQSR).
+    Known sites come from the Pipeline. With bed_file, both run only on those regions.
     """
 
     input_step: Union[MDUP, Mapper, BamReader]
     name: Optional[str] = None
+    bed_file: Optional[str] = None
 
     STAGE: ClassVar[str] = "calibrate"
 
@@ -192,11 +194,20 @@ class Recalibrator:
         if self.name is None:
             self.name = self.input_step.name
 
+        if self.bed_file is not None:
+            self.bed_file = os.path.abspath(os.path.normpath(self.bed_file))
+            if not os.path.isfile(self.bed_file):
+                raise FileNotFoundError(f"BED file not found: {self.bed_file}")
+
     def _inputs(self) -> Dict[str, Any]:
         return {"input": self.input_step}
 
     def _config(self) -> Dict[str, Any]:
-        return {}
+        # COSAP only has GATK BQSR, so it's not an option
+        config = {"library": "bqsr"}
+        if self.bed_file is not None:
+            config["bed_file"] = self.bed_file
+        return config
 
 
 @dataclass
@@ -252,9 +263,11 @@ class Pipeline:
         config_path = Pipeline(ref_fasta="ref.fasta").add(mapper).add(dv).add(hc).build(workdir="work")
 
     Steps that feed an added step are included automatically.
+    known_sites are the VCFs for BQSR (e.g. dbSNP, Mills, 1000G), each with a .tbi or .idx.
     """
 
     ref_fasta: Optional[str] = None
+    known_sites: List[str] = field(default_factory=list)
     steps: List[Step] = field(default_factory=list)
 
     def add(self, step: Step) -> "Pipeline":
@@ -265,6 +278,10 @@ class Pipeline:
 
     def set_reference(self, ref_fasta: str) -> "Pipeline":
         self.ref_fasta = ref_fasta
+        return self
+
+    def set_known_sites(self, known_sites: List[str]) -> "Pipeline":
+        self.known_sites = known_sites
         return self
 
     def build(self, workdir: str, cpus: int = 4, memory: str = "8 GB") -> str:
@@ -286,6 +303,13 @@ class Pipeline:
             if not os.path.isfile(path):
                 raise FileNotFoundError(f"Reference file not found: {path}")
 
+        known_sites = [os.path.abspath(os.path.normpath(p)) for p in self.known_sites]
+        for path in known_sites:
+            if not os.path.isfile(path):
+                raise FileNotFoundError(f"Known sites file not found: {path}")
+            if not any(os.path.isfile(path + ext) for ext in [".tbi", ".idx"]):
+                raise FileNotFoundError(f"Known sites index not found. Expected: {path}.tbi or {path}.idx")
+
         workdir = os.path.abspath(workdir)
         outdir = os.path.join(workdir, "results")
 
@@ -295,12 +319,21 @@ class Pipeline:
         for step in self.steps:
             self._add_to_config(step, inputs, stages)
 
+        if stages["calibrate"] and not known_sites:
+            raise ValueError(
+                "Recalibrator needs known sites. Use Pipeline(known_sites=[...]) or pipeline.set_known_sites([...])."
+            )
+
+        references = {"fasta": ref_fasta}
+        if known_sites:
+            references["known_sites"] = known_sites
+
         config = {
             "version": version("cosap-nx"),
             "created": datetime.now().strftime(r"%Y-%m-%d--%H-%M-%S"),
             "outdir": outdir,
             "defaults": {"cpus": cpus, "memory": memory},
-            "references": {"fasta": ref_fasta},
+            "references": references,
             "inputs": inputs,
         }
         config.update({stage: steps for stage, steps in stages.items() if steps})

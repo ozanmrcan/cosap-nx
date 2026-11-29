@@ -9,7 +9,8 @@ from cosap_nx import MDUP, BamReader, FastqReader, Mapper, Pipeline, Recalibrato
 
 @pytest.fixture
 def files(tmp_path):
-    names = ["ref.fasta", "ref.fasta.fai", "sample.bam", "sample.bam.bai", "sample_R1.fastq.gz", "sample_R2.fastq.gz"]
+    names = ["ref.fasta", "ref.fasta.fai", "sample.bam", "sample.bam.bai", "sample_R1.fastq.gz", "sample_R2.fastq.gz",
+             "dbsnp.vcf.gz", "dbsnp.vcf.gz.tbi", "regions.bed"]
     for name in names:
         (tmp_path / name).touch()
     return {name: str(tmp_path / name) for name in names}
@@ -27,7 +28,7 @@ def mapper(files, library="bwa", read_groups={"SM": "sample"}):
 
 
 def build(files, tmp_path, *steps):
-    pipeline = Pipeline(ref_fasta=files["ref.fasta"])
+    pipeline = Pipeline(ref_fasta=files["ref.fasta"], known_sites=[files["dbsnp.vcf.gz"]])
     for step in steps:
         pipeline.add(step)
     path = pipeline.build(workdir=str(tmp_path / "work"))
@@ -96,9 +97,30 @@ def test_somatic_preprocessing_chain(files, tmp_path):
         "spark": True,
         "duplicate_handling_method": "delete",
     }
-    assert config["calibrate"]["tumor_bwa"]["input"] == "mdup/tumor_bwa"
+    assert config["calibrate"]["tumor_bwa"] == {"input": "mdup/tumor_bwa", "library": "bqsr"}
     assert config["variant_calling"]["normal_bwa_tumor_bwa_mutect"]["normal"] == "calibrate/normal_bwa"
     assert config["variant_calling"]["normal_bwa_tumor_bwa_mutect"]["tumor"] == "calibrate/tumor_bwa"
+
+
+def test_recalibrator(files, tmp_path):
+    bqsr = Recalibrator(input_step=BamReader(files["sample.bam"]), bed_file=files["regions.bed"])
+    config = build(files, tmp_path, bqsr)
+
+    assert config["references"]["known_sites"] == [files["dbsnp.vcf.gz"]]
+    assert config["calibrate"]["sample"] == {"input": "inputs/sample", "library": "bqsr", "bed_file": files["regions.bed"]}
+
+
+def test_recalibrator_needs_known_sites(files, tmp_path):
+    bqsr = Recalibrator(input_step=BamReader(files["sample.bam"]))
+    with pytest.raises(ValueError, match="known sites"):
+        Pipeline(ref_fasta=files["ref.fasta"]).add(bqsr).build(workdir=str(tmp_path / "work"))
+
+
+def test_missing_known_sites_index(files, tmp_path):
+    (tmp_path / "dbsnp.vcf.gz.tbi").unlink()
+    caller = VariantCaller(library="deepvariant", germline=BamReader(files["sample.bam"]))
+    with pytest.raises(FileNotFoundError):
+        build(files, tmp_path, caller)
 
 
 def test_resources_are_defaults(files, tmp_path):

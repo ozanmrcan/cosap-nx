@@ -21,7 +21,10 @@ pytestmark = [
 def stub_run(pipeline, tmp_path):
     (tmp_path / "ref.fasta").touch()
     (tmp_path / "ref.fasta.fai").touch()
-    params = pipeline.set_reference(str(tmp_path / "ref.fasta")).build(workdir=str(tmp_path / "work"), cpus=1, memory="1 GB")
+    (tmp_path / "sites.vcf.gz").touch()
+    (tmp_path / "sites.vcf.gz.tbi").touch()
+    pipeline.set_reference(str(tmp_path / "ref.fasta")).set_known_sites([str(tmp_path / "sites.vcf.gz")])
+    params = pipeline.build(workdir=str(tmp_path / "work"), cpus=1, memory="1 GB")
     cmd = ["nextflow", "run", str(MAIN_NF), "-params-file", params, "-stub-run"]
     subprocess.run(cmd, cwd=tmp_path / "work", check=True, capture_output=True)
     return tmp_path / "work" / "results"
@@ -73,6 +76,10 @@ def test_somatic_preprocessing_chain(tmp_path):
 
     assert (results / "fastq" / "fastp" / "trimmed_normal_1.fastq.gz").exists()
     assert (results / "bam" / "mdup" / "mdup_normal_bwa.bam").exists()
+    assert (results / "bam" / "calibrate" / "calibrated_normal_bwa.bam").exists()
     # The placeholder writes "<tool> on: <input files>", normal first
     mutect = results / "variant_calling" / "normal_bwa_tumor_bwa_mutect.vcf"
-    assert mutect.read_text().strip() == "mutect on: normal_bwa.bam tumor_bwa.bam"
+    assert mutect.read_text().strip() == (
+        "mutect on: calibrated_normal_bwa.bam calibrated_normal_bwa.bam.bai "
+        "calibrated_tumor_bwa.bam calibrated_tumor_bwa.bam.bai"
+    )
