@@ -106,7 +106,8 @@ class Trimmer:
         return {"input": self.input_step}
 
     def _config(self) -> Dict[str, Any]:
-        return {}
+        # COSAP only has fastp, so it's not an option
+        return {"library": "fastp"}
 
 
 @dataclass

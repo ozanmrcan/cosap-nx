@@ -71,6 +71,7 @@ def test_somatic_preprocessing_chain(tmp_path):
     pipeline = Pipeline().add(VariantCaller(library="mutect", germline=chain("normal"), tumor=chain("tumor")))
     results = stub_run(pipeline, tmp_path)
 
+    assert (results / "fastq" / "fastp" / "trimmed_normal_1.fastq.gz").exists()
     # The placeholder writes "<tool> on: <input files>", normal first
     mutect = results / "variant_calling" / "normal_bwa_tumor_bwa_mutect.vcf"
     assert mutect.read_text().strip() == "mutect on: normal_bwa.bam tumor_bwa.bam"

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from conftest import TRUTH_VCF
-from cosap_nx import BamReader, FastqReader, Mapper, Pipeline, PipelineRunner, VariantCaller
+from cosap_nx import BamReader, FastqReader, Mapper, Pipeline, PipelineRunner, Trimmer, VariantCaller
 
 # One full Nextflow run on the chr20 inputs in ../data. Run with: pytest -m slow
 
@@ -27,7 +27,10 @@ pytestmark = [
 
 @pytest.fixture(scope="module")
 def results(tmp_path_factory):
-    """BAM -> DeepVariant/HaplotypeCaller and FASTQ -> BWA/BWA2 -> DeepVariant/HaplotypeCaller in one run."""
+    """
+    BAM -> DeepVariant/HaplotypeCaller, FASTQ -> BWA/BWA2 -> DeepVariant/HaplotypeCaller
+    and FASTQ -> fastp -> BWA -> HaplotypeCaller in one run.
+    """
     bam = BamReader(str(BAM), name=f"{SAMPLE}_bam")
     reads = [
         FastqReader(str(FASTQ_R1), read=1, name=SAMPLE),
@@ -35,6 +38,12 @@ def results(tmp_path_factory):
     ]
     bwa = Mapper(library="bwa", input_step=reads, params={"read_groups": {"SM": SAMPLE}})
     bwa2 = Mapper(library="bwa2", input_step=reads, params={"read_groups": {"SM": SAMPLE}})
+    # Own sample name, otherwise it would share the bwa_haplotypecaller label in the comparison
+    trimmed = Trimmer(input_step=[
+        FastqReader(str(FASTQ_R1), read=1, name=f"{SAMPLE}_fastp"),
+        FastqReader(str(FASTQ_R2), read=2, name=f"{SAMPLE}_fastp"),
+    ])
+    fastp_bwa = Mapper(library="bwa", input_step=trimmed, params={"read_groups": {"SM": SAMPLE}})
 
     pipeline = (
         Pipeline(ref_fasta=str(REF))
@@ -44,6 +53,7 @@ def results(tmp_path_factory):
         .add(VariantCaller(library="haplotypecaller", germline=bwa))
         .add(VariantCaller(library="deepvariant", germline=bwa2, params={"model_type": "WGS"}))
         .add(VariantCaller(library="haplotypecaller", germline=bwa2))
+        .add(VariantCaller(library="haplotypecaller", germline=fastp_bwa))
     )
     workdir = tmp_path_factory.mktemp("work")
     params = pipeline.build(workdir=str(workdir), cpus=8, memory="12 GB")
@@ -104,6 +114,15 @@ def test_fastq_bwa2_haplotypecaller(results):
     vcf = results / "vcf" / "haplotypecaller" / f"{SAMPLE}_bwa2_haplotypecaller.vcf.gz"
 
     assert count_records(vcf) == 16
+
+
+def test_fastp_haplotypecaller(results):
+    # fastp drops most of the 382 reads, the same 16 sites are called with less depth
+    vcf = results / "vcf" / "haplotypecaller" / f"{SAMPLE}_fastp_bwa_haplotypecaller.vcf.gz"
+
+    assert (results / "fastq" / "fastp" / f"trimmed_{SAMPLE}_fastp_1.fastq.gz").exists()
+    assert count_records(vcf) == 16
+    assert f1_vs_truth(results, f"{SAMPLE}_fastp", "bwa_haplotypecaller") == 0.1013
 
 
 def test_comparison_per_sample(results):

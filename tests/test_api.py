@@ -88,6 +88,7 @@ def test_somatic_preprocessing_chain(files, tmp_path):
     mutect = VariantCaller(library="mutect", germline=chain("normal"), tumor=chain("tumor"))
     config = build(files, tmp_path, mutect)
 
+    assert config["trim"]["normal"]["library"] == "fastp"
     assert config["mapping"]["normal_bwa"]["input"] == "trim/normal"
     assert config["mdup"]["normal_bwa"] == {"input": "mapping/normal_bwa", "spark": True}
     assert config["calibrate"]["tumor_bwa"]["input"] == "mdup/tumor_bwa"
