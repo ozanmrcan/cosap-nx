@@ -71,15 +71,33 @@ def test_somatic_preprocessing_chain(tmp_path):
                         params={"read_groups": {"SM": sample}})
         return Recalibrator(input_step=MDUP(input_step=mapped))
 
-    pipeline = Pipeline().add(VariantCaller(library="mutect", germline=chain("normal"), tumor=chain("tumor")))
+    normal, tumor = chain("normal"), chain("tumor")
+    pipeline = (
+        Pipeline()
+        .add(VariantCaller(library="mutect", germline=normal, tumor=tumor))
+        .add(VariantCaller(library="mutect2", tumor=tumor))
+        .add(VariantCaller(library="strelka", germline=normal, tumor=tumor))
+    )
     results = stub_run(pipeline, tmp_path)
 
     assert (results / "fastq" / "fastp" / "trimmed_normal_1.fastq.gz").exists()
     assert (results / "bam" / "mdup" / "mdup_normal_bwa.bam").exists()
     assert (results / "bam" / "calibrate" / "calibrated_normal_bwa.bam").exists()
+    # mutect and mutect2 are the same tool, paired and tumor-only
+    names = ["normal_bwa_tumor_bwa_mutect", "tumor_bwa_mutect2"]
+    prefixes = ["", "unfiltered_", "snp_", "indel_", "other_variants_"]
+    expected = {f"{p}{n}.vcf.gz" for n in names for p in prefixes} | {f"{n}.vcf.gz.tbi" for n in names}
+    assert {p.name for p in (results / "vcf" / "mutect2").iterdir()} == expected
+    # Only the filtered VCF goes to variants.json
+    entries = json.loads((results / "variants.json").read_text())
+    assert sorted((Path(e["path"]).name, e["sample"]) for e in entries) == [
+        ("normal_bwa_tumor_bwa_mutect.vcf.gz", "normal"),
+        ("normal_bwa_tumor_bwa_strelka.vcf", "normal"),
+        ("tumor_bwa_mutect2.vcf.gz", "tumor"),
+    ]
     # The placeholder writes "<tool> on: <input files>", normal first
-    mutect = results / "variant_calling" / "normal_bwa_tumor_bwa_mutect.vcf"
-    assert mutect.read_text().strip() == (
-        "mutect on: calibrated_normal_bwa.bam calibrated_normal_bwa.bam.bai "
+    strelka = results / "variant_calling" / "normal_bwa_tumor_bwa_strelka.vcf"
+    assert strelka.read_text().strip() == (
+        "strelka on: calibrated_normal_bwa.bam calibrated_normal_bwa.bam.bai "
         "calibrated_tumor_bwa.bam calibrated_tumor_bwa.bam.bai"
     )

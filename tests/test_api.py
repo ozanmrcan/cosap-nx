@@ -102,6 +102,24 @@ def test_somatic_preprocessing_chain(files, tmp_path):
     assert config["variant_calling"]["normal_bwa_tumor_bwa_mutect"]["tumor"] == "calibrate/tumor_bwa"
 
 
+def test_mutect_tumor_only_with_bed(files, tmp_path):
+    tumor = BamReader(files["sample.bam"], name="tumor")
+    mutect = VariantCaller(library="mutect2", tumor=tumor, bed_file=files["regions.bed"])
+    config = build(files, tmp_path, mutect)
+
+    assert config["variant_calling"]["tumor_mutect2"] == {
+        "tumor": "inputs/tumor",
+        "library": "mutect2",
+        "params": {},
+        "bed_file": files["regions.bed"],
+    }
+
+
+def test_caller_missing_bed(files):
+    with pytest.raises(FileNotFoundError):
+        VariantCaller(library="mutect2", tumor=BamReader(files["sample.bam"]), bed_file="missing.bed")
+
+
 def test_recalibrator(files, tmp_path):
     bqsr = Recalibrator(input_step=BamReader(files["sample.bam"]), bed_file=files["regions.bed"])
     config = build(files, tmp_path, bqsr)

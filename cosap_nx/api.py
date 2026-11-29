@@ -215,6 +215,7 @@ class VariantCaller:
     """
     Variant calling. germline is the normal sample, tumor the tumor sample
     (germline callers only use germline). Each is a BAM-producing step or a BamReader.
+    With bed_file, callers that support it (Mutect2) only call in those regions.
     """
 
     library: str
@@ -223,6 +224,7 @@ class VariantCaller:
     params: Dict[str, Any] = field(default_factory=dict)
     name: Optional[str] = None
     gvcf: bool = False
+    bed_file: Optional[str] = None
 
     STAGE: ClassVar[str] = "variant_calling"
 
@@ -236,6 +238,11 @@ class VariantCaller:
             names = [s.name for s in (self.germline, self.tumor) if s is not None]
             self.name = "_".join(names + [self.library])
 
+        if self.bed_file is not None:
+            self.bed_file = os.path.abspath(os.path.normpath(self.bed_file))
+            if not os.path.isfile(self.bed_file):
+                raise FileNotFoundError(f"BED file not found: {self.bed_file}")
+
     def _inputs(self) -> Dict[str, Any]:
         inputs = {"normal": self.germline, "tumor": self.tumor}
         return {role: step for role, step in inputs.items() if step is not None}
@@ -244,6 +251,8 @@ class VariantCaller:
         config = {"library": self.library, "params": self.params}
         if self.gvcf:
             config["gvcf"] = True
+        if self.bed_file is not None:
+            config["bed_file"] = self.bed_file
         return config
 
 

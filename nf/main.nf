@@ -7,7 +7,7 @@
  * names the step(s) it reads from as "stage/name". Stages run in a fixed order,
  * each stage can hold any number of steps.
  *
- * Tools with a real process: fastp, bwa, bwa2, markduplicates, bqsr, deepvariant, haplotypecaller.
+ * Tools with a real process: fastp, bwa, bwa2, markduplicates, bqsr, deepvariant, haplotypecaller, mutect2.
  * Everything else uses the placeholder STEP process and only runs with -stub-run.
  */
 
@@ -22,6 +22,7 @@ include { MARKDUPLICATES  } from './modules/markduplicates'
 include { BQSR            } from './modules/bqsr'
 include { DEEPVARIANT     } from './modules/deepvariant'
 include { HAPLOTYPECALLER } from './modules/haplotypecaller'
+include { MUTECT2         } from './modules/mutect2'
 
 include { STEP as TRIM_STUB     } from './modules/step'
 include { STEP as MAPPING_STUB  } from './modules/step'
@@ -81,7 +82,7 @@ def link(stage, done) {
                 bed_file: spec.bed_file,
                 gvcf   : spec.gvcf ?: false,
                 // labels carried forward, the comparator needs mapper + caller
-                sample : up.input?.sample ?: up.normal?.sample,
+                sample : up.input?.sample ?: up.normal?.sample ?: up.tumor?.sample,
                 normal : up.normal?.sample,
                 tumor  : up.tumor?.sample,
                 mapper : stage == 'mapping' ? spec.library : (up.input ?: up.normal ?: up.tumor).mapper,
@@ -114,7 +115,7 @@ workflow {
     def STAGES = ['trim', 'mapping', 'mdup', 'calibrate', 'variant_calling', 'msi', 'genefusion']
     // Tools with a real process, per stage
     def TOOLS = [trim: ['fastp'], mapping: ['bwa', 'bwa2'], mdup: ['markduplicates'], calibrate: ['bqsr'],
-                 variant_calling: ['deepvariant', 'haplotypecaller']]
+                 variant_calling: ['deepvariant', 'haplotypecaller', 'mutect', 'mutect2']]
 
     // Check the graph before running anything
     def known = params.inputs.keySet().collect { "inputs/${it}".toString() }
@@ -194,11 +195,14 @@ workflow {
     def calling = link('variant_calling', done).branch { meta, files ->
         deepvariant    : meta.library == 'deepvariant'
         haplotypecaller: meta.library == 'haplotypecaller'
+        mutect2        : meta.library in ['mutect', 'mutect2']   // COSAP takes both names
         other          : true
     }
     DEEPVARIANT(calling.deepvariant, fasta, ref_index)
+    def mutect2_in = calling.mutect2.map { meta, files -> [meta, files, meta.bed_file ? file(meta.bed_file) : []] }
     def called = DEEPVARIANT.out[0]
         .mix(HAPLOTYPECALLER(calling.haplotypecaller, fasta, ref_index))
+        .mix(MUTECT2(mutect2_in, fasta, ref_index).vcf)
         .mix(CALLING_STUB(calling.other))
     done = done.mix(asRef(called))
 
@@ -208,7 +212,8 @@ workflow {
         .map { row -> [row[0], row[1..-1].flatten()[0]] }
         .filter { meta, vcf -> !vcf.name.endsWith('.g.vcf.gz') }
         .map { meta, vcf ->
-            def dir = meta.library in TOOLS.variant_calling ? "vcf/${meta.library}" : 'variant_calling'
+            def tool = meta.library == 'mutect' ? 'mutect2' : meta.library
+            def dir = tool in TOOLS.variant_calling ? "vcf/${tool}" : 'variant_calling'
             [name: meta.id, path: "${params.outdir}/${dir}/${vcf.name}".toString(),
              caller: meta.library, mapper: meta.mapper ?: 'bam', sample: meta.sample]
         }
