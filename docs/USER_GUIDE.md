@@ -116,7 +116,14 @@ mutect = VariantCaller(library="mutect", germline=preprocess(normal_reads, "norm
                        tumor=preprocess(tumor_reads, "tumor"))
 ```
 
-The step waits until both samples are ready. Trimming, duplicate marking and BQSR run for real, Mutect2 is not ported yet, so this pipeline only runs with `-stub-run` for now (see below).
+The step waits until both samples are ready, then runs Mutect2 and FilterMutectCalls. Leave out `germline` for tumor-only calling. Without a normal, Mutect2 can't tell germline variants from somatic ones (COSAP gives it no germline resource or panel of normals either), so expect many more calls. Already aligned BAMs work too:
+
+```python
+mutect = VariantCaller(library="mutect2", germline=BamReader("normal.bam"), tumor=BamReader("tumor.bam"),
+                       bed_file="regions.bed")
+```
+
+The filtered VCF keeps every call with its FILTER, so use the PASS calls (or the `snp_`/`indel_` files) for counts. The comparator counts every record, like COSAP's.
 
 The same chain works for germline callers too (it's COSAP's default germline pipeline):
 

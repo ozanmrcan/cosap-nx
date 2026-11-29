@@ -1,0 +1,111 @@
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from cosap_nx import BamReader, Pipeline, PipelineRunner, VariantCaller
+
+# One full Nextflow run of Mutect2 on a real tumor/normal pair. Run with: pytest -m slow
+#
+# SEQC2 somatic reference (Fang et al. 2021): HCC1395 breast cancer cell line (tumor) and
+# HCC1395BL (normal, same patient), WGS from Fudan (WGS_FD_T_1 / WGS_FD_N_1), cut to
+# chr17:79-81 Mb on a chr17-only GRCh38 reference. The truth set is their high-confidence
+# somatic SNVs + indels (v1.2.1) in that region: 105 SNVs and 2 indels.
+
+INPUTS = Path(__file__).parent.parent.parent / "data"
+REF = INPUTS / "refs" / "Homo_sapiens_assembly38.chr17.fasta"
+TUMOR = INPUTS / "bam" / "seqc2" / "WGS_FD_T_1.chr17_79_81mb.bam"
+NORMAL = INPUTS / "bam" / "seqc2" / "WGS_FD_N_1.chr17_79_81mb.bam"
+TRUTH_VCF = INPUTS / "benchmark" / "seqc2" / "seqc2_somatic_truth_v1.2.1.chr17_79_81mb.vcf.gz"
+# High-confidence regions of the truth set, calls outside it can't be scored
+HC_BED = INPUTS / "benchmark" / "seqc2" / "High-Confidence_Regions_v1.2.chr17_79_81mb.bed"
+
+pytestmark = [
+    pytest.mark.slow,
+    pytest.mark.skipif(not TUMOR.exists(), reason=f"SEQC2 inputs not found in {INPUTS}"),
+    pytest.mark.skipif(not shutil.which("docker"), reason="docker not found"),
+    pytest.mark.skipif(not shutil.which("nextflow"), reason="nextflow not found"),
+]
+
+
+@pytest.fixture(scope="module")
+def results(tmp_path_factory):
+    """Mutect2 tumor + normal, tumor-only, and tumor + normal with a bed file."""
+    normal = BamReader(str(NORMAL), name="seqc2_normal")
+    tumor = BamReader(str(TUMOR), name="seqc2_tumor")
+
+    pipeline = (
+        Pipeline(ref_fasta=str(REF))
+        .add(VariantCaller(library="mutect2", germline=normal, tumor=tumor))
+        .add(VariantCaller(library="mutect2", tumor=tumor))
+        .add(VariantCaller(library="mutect2", germline=normal, tumor=tumor, bed_file=str(HC_BED), name="paired_bed"))
+    )
+    workdir = tmp_path_factory.mktemp("work")
+    params = pipeline.build(workdir=str(workdir), cpus=8, memory="12 GB")
+    return PipelineRunner().run_pipeline(params, resume=False)
+
+
+def count_records(vcf, pass_only=False):
+    cmd = ["bcftools", "view", "-H", str(vcf)]
+    if pass_only:
+        cmd[2:2] = ["-f", "PASS"]
+    out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+    return len(out.splitlines())
+
+
+def score(vcf, tmp_path):
+    # PASS calls inside the high-confidence regions against the truth set: (TP, FP, FN)
+    calls = tmp_path / "pass.vcf.gz"
+    subprocess.run(["bcftools", "view", "-f", "PASS", "-R", str(HC_BED), str(vcf), "-Oz", "-o", str(calls), "--write-index"],
+                   check=True, capture_output=True)
+    out = subprocess.run(["bcftools", "isec", "-n", "+1", "-c", "none", str(calls), str(TRUTH_VCF)],
+                         capture_output=True, text=True, check=True).stdout
+    flags = [line.split("\t")[-1] for line in out.splitlines()]
+    return flags.count("11"), flags.count("10"), flags.count("01")
+
+
+def test_mutect2_paired(results, tmp_path):
+    vcf = results / "vcf" / "mutect2" / "seqc2_normal_seqc2_tumor_mutect2.vcf.gz"
+
+    assert count_records(vcf, pass_only=True) == 113
+    assert score(vcf, tmp_path) == (104, 3, 3)
+
+
+def test_mutect2_split(results):
+    # COSAP's SelectVariants split of the PASS calls
+    out = results / "vcf" / "mutect2"
+    name = "seqc2_normal_seqc2_tumor_mutect2"
+
+    assert count_records(out / f"unfiltered_{name}.vcf.gz") == count_records(out / f"{name}.vcf.gz")
+    assert count_records(out / f"snp_{name}.vcf.gz") == 107
+    assert count_records(out / f"indel_{name}.vcf.gz") == 5
+    assert count_records(out / f"other_variants_{name}.vcf.gz") == 1
+
+
+def test_mutect2_tumor_only(results, tmp_path):
+    # Without the normal (and no germline resource or panel of normals, like COSAP)
+    # the germline variants come out as somatic: recall stays, precision drops
+    vcf = results / "vcf" / "mutect2" / "seqc2_tumor_mutect2.vcf.gz"
+
+    assert score(vcf, tmp_path) == (101, 2362, 6)
+
+
+def test_mutect2_bed(results, tmp_path):
+    # Calling only inside the high-confidence regions finds the same calls there,
+    # and the 6 PASS calls outside them are gone
+    vcf = results / "vcf" / "mutect2" / "paired_bed.vcf.gz"
+
+    assert count_records(vcf, pass_only=True) == 107
+    assert score(vcf, tmp_path) == (104, 3, 3)
+
+
+def test_variants_json(results):
+    entries = json.loads((results / "variants.json").read_text())
+
+    assert sorted((e["name"], e["sample"], e["mapper"]) for e in entries) == [
+        ("paired_bed", "seqc2_normal", "bam"),
+        ("seqc2_normal_seqc2_tumor_mutect2", "seqc2_normal", "bam"),
+        ("seqc2_tumor_mutect2", "seqc2_tumor", "bam"),
+    ]

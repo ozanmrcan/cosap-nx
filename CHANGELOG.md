@@ -5,6 +5,13 @@ All notable changes to COSAP-NX will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Somatic calling with GATK Mutect2 (`VariantCaller(library="mutect2")`, `"mutect"` also works): tumor + normal or tumor-only, then FilterMutectCalls and the SNP/indel/other split, like COSAP
+- `VariantCaller(bed_file=)`, used by Mutect2
+- Slow test on a real tumor/normal pair (SEQC2 HCC1395, chr17 slice) scored against the SEQC2 truth set
+
 ## [0.4.0] - 2026-11-29
 
 ### Added

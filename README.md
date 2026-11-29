@@ -67,7 +67,7 @@ More in [examples/](examples/) and the [user guide](docs/USER_GUIDE.md).
 | `Mapper(library, input_step, params)` | mapping | `bwa`, `bwa2` |
 | `MDUP(input_step, spark=True, duplicate_handling_method="delete")` | mdup | Picard MarkDuplicates, GATK MarkDuplicatesSpark |
 | `Recalibrator(input_step, bed_file=None)` | calibrate | GATK BQSR |
-| `VariantCaller(library, germline, tumor, params, gvcf)` | variant_calling | `deepvariant`, `haplotypecaller` |
+| `VariantCaller(library, germline, tumor, params, gvcf, bed_file)` | variant_calling | `deepvariant`, `haplotypecaller`, `mutect2` |
 
 Any other step or tool can already be put in a pipeline and tested with `-stub-run`, which runs placeholders instead of tools. A normal run stops and tells you which tool isn't supported yet.
 
@@ -125,7 +125,7 @@ nextflow run nf/main.nf -params-file workdir/params.json -stub-run
 - `<ref>.fai` next to the fasta.
 - `bwa`: BWA index files (`bwa index <ref>`).
 - `bwa2`: BWA-MEM2 index files (`bwa-mem2 index <ref>`).
-- `haplotypecaller`: a sequence dictionary (`<ref>.dict` or `<base>.dict`).
+- `haplotypecaller`, `mutect2`: a sequence dictionary (`<ref>.dict` or `<base>.dict`).
 - `Recalibrator`: known sites VCFs (e.g. dbSNP, Mills, 1000G) with a `.tbi` or `.idx`, given as `Pipeline(known_sites=[...])`.
 - BAM inputs need a `.bai`.
 
@@ -135,7 +135,7 @@ nextflow run nf/main.nf -params-file workdir/params.json -stub-run
 pip install -e ".[dev]"
 pytest              # API and comparator, about a second
 pytest -m stub      # workflow wiring with -stub-run, about 20 s
-pytest -m slow      # one real chr20 run, about 10 min, needs Docker and ../data
+pytest -m slow      # one real chr20 run and one Mutect2 run on a tumor/normal pair, about 15 min, needs Docker and ../data
 ```
 
 ## Project structure

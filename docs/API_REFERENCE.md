@@ -92,16 +92,20 @@ VariantCaller(
     params: dict = {},
     name: str = None,
     gvcf: bool = False,
+    bed_file: str = None,
 )
 ```
 
 | Argument | Description |
 |----------|-------------|
-| `library` | `"deepvariant"` or `"haplotypecaller"`. Others (e.g. `"mutect"`, `"strelka"`) only run with `-stub-run`. |
+| `library` | `"deepvariant"`, `"haplotypecaller"` or `"mutect2"` (`"mutect"` also works, as in COSAP). Others (e.g. `"strelka"`) only run with `-stub-run`. |
 | `germline` | The normal sample. Germline callers only use this one. |
 | `tumor` | The tumor sample, for somatic callers. |
-| `params` | DeepVariant: `model_type` (`WGS`, `WES` or `PACBIO`, default `WGS`). |
+| `params` | DeepVariant: `model_type` (`WGS`, `WES` or `PACBIO`, default `WGS`). Mutect2: `germline_sample_name`, the SM of the normal (read from the normal BAM if not given). |
 | `gvcf` | DeepVariant writes a gVCF next to the VCF. HaplotypeCaller writes only the gVCF, as in COSAP. |
+| `bed_file` | Mutect2 only calls in these regions. |
+
+Mutect2 runs tumor-only when there's no `germline`. Its VCF in `results/vcf/mutect2/<name>.vcf.gz` is FilterMutectCalls' output (every call, with PASS or the filter that failed); next to it are the unfiltered calls and the PASS calls split into `snp_`, `indel_` and `other_variants_<name>.vcf.gz`, as in COSAP.
 
 At least one of `germline` and `tumor` is required. Default name: the input names and the library joined, e.g. `sample_bwa_deepvariant` or `normal_bwa_tumor_bwa_mutect`.
 
