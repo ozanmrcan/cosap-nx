@@ -7,7 +7,7 @@
  * names the step(s) it reads from as "stage/name". Stages run in a fixed order,
  * each stage can hold any number of steps.
  *
- * Tools with a real process: fastp, bwa, bwa2, bowtie2, markduplicates, bqsr, deepvariant, haplotypecaller, varscan_germline, mutect2.
+ * Tools with a real process: fastp, bwa, bwa2, bowtie2, markduplicates, bqsr, deepvariant, haplotypecaller, varscan_germline, mutect2, varscan.
  * Everything else uses the placeholder STEP process and only runs with -stub-run.
  */
 
@@ -25,6 +25,7 @@ include { DEEPVARIANT     } from './modules/deepvariant'
 include { HAPLOTYPECALLER } from './modules/haplotypecaller'
 include { VARSCAN_GERMLINE } from './modules/varscan_germline'
 include { MUTECT2         } from './modules/mutect2'
+include { VARSCAN         } from './modules/varscan'
 
 include { STEP as TRIM_STUB     } from './modules/step'
 include { STEP as MAPPING_STUB  } from './modules/step'
@@ -117,7 +118,7 @@ workflow {
     def STAGES = ['trim', 'mapping', 'mdup', 'calibrate', 'variant_calling', 'msi', 'genefusion']
     // Tools with a real process, per stage
     def TOOLS = [trim: ['fastp'], mapping: ['bwa', 'bwa2', 'bowtie', 'bowtie2'], mdup: ['markduplicates'], calibrate: ['bqsr'],
-                 variant_calling: ['deepvariant', 'haplotypecaller', 'varscan_germline', 'mutect', 'mutect2']]
+                 variant_calling: ['deepvariant', 'haplotypecaller', 'varscan_germline', 'mutect', 'mutect2', 'varscan', 'varscan2']]
 
     // Check the graph before running anything
     def known = params.inputs.keySet().collect { "inputs/${it}".toString() }
@@ -130,6 +131,9 @@ workflow {
             }
             if (!workflow.stubRun && !(spec.library in (TOOLS[stage] ?: []))) {
                 error "${stage}/${name}: '${spec.library ?: stage}' is not supported yet (only runs with -stub-run)"
+            }
+            if (spec.library in ['varscan', 'varscan2'] && !(spec.normal && spec.tumor)) {
+                error "${stage}/${name}: VarScan somatic needs a normal (germline) and a tumor"
             }
         }
     }
@@ -201,14 +205,16 @@ workflow {
         haplotypecaller : meta.library == 'haplotypecaller'
         varscan_germline: meta.library == 'varscan_germline'
         mutect2         : meta.library in ['mutect', 'mutect2']   // COSAP takes both names
+        varscan         : meta.library in ['varscan', 'varscan2']
         other           : true
     }
     DEEPVARIANT(calling.deepvariant, fasta, ref_index)
-    def mutect2_in = calling.mutect2.map { meta, files -> [meta, files, meta.bed_file ? file(meta.bed_file) : []] }
+    def withBed = { meta, files -> [meta, files, meta.bed_file ? file(meta.bed_file) : []] }
     def called = DEEPVARIANT.out[0]
         .mix(HAPLOTYPECALLER(calling.haplotypecaller, fasta, ref_index))
         .mix(VARSCAN_GERMLINE(calling.varscan_germline, fasta, ref_index))
-        .mix(MUTECT2(mutect2_in, fasta, ref_index).vcf)
+        .mix(MUTECT2(calling.mutect2.map(withBed), fasta, ref_index).vcf)
+        .mix(VARSCAN(calling.varscan.map(withBed), fasta, ref_index).vcf)
         .mix(CALLING_STUB(calling.other))
     done = done.mix(asRef(called))
 
@@ -218,7 +224,7 @@ workflow {
         .map { row -> [row[0], row[1..-1].flatten()[0]] }
         .filter { meta, vcf -> !vcf.name.endsWith('.g.vcf.gz') }
         .map { meta, vcf ->
-            def tool = meta.library == 'mutect' ? 'mutect2' : meta.library
+            def tool = [mutect: 'mutect2', varscan2: 'varscan'][meta.library] ?: meta.library
             def dir = tool in TOOLS.variant_calling ? "vcf/${tool}" : 'variant_calling'
             [name: meta.id, path: "${params.outdir}/${dir}/${vcf.name}".toString(),
              caller: meta.library, mapper: meta.mapper ?: 'bam', sample: meta.sample]

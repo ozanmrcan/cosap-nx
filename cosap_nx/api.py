@@ -215,7 +215,7 @@ class VariantCaller:
     """
     Variant calling. germline is the normal sample, tumor the tumor sample
     (germline callers only use germline). Each is a BAM-producing step or a BamReader.
-    With bed_file, callers that support it (Mutect2) only call in those regions.
+    With bed_file, callers that support it (Mutect2, VarScan somatic) only call in those regions.
     """
 
     library: str

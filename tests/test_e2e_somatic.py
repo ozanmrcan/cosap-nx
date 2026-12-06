@@ -7,7 +7,7 @@ import pytest
 
 from cosap_nx import BamReader, Pipeline, PipelineRunner, VariantCaller
 
-# One full Nextflow run of Mutect2 on a real tumor/normal pair. Run with: pytest -m slow
+# One full Nextflow run of Mutect2 and VarScan somatic on a real tumor/normal pair. Run with: pytest -m slow
 #
 # SEQC2 somatic reference (Fang et al. 2021): HCC1395 breast cancer cell line (tumor) and
 # HCC1395BL (normal, same patient), WGS from Fudan (WGS_FD_T_1 / WGS_FD_N_1), cut to
@@ -32,7 +32,7 @@ pytestmark = [
 
 @pytest.fixture(scope="module")
 def results(tmp_path_factory):
-    """Mutect2 tumor + normal, tumor-only, and tumor + normal with a bed file."""
+    """Mutect2 tumor + normal, tumor-only, and tumor + normal with a bed file; VarScan with and without the bed."""
     normal = BamReader(str(NORMAL), name="seqc2_normal")
     tumor = BamReader(str(TUMOR), name="seqc2_tumor")
 
@@ -41,6 +41,8 @@ def results(tmp_path_factory):
         .add(VariantCaller(library="mutect2", germline=normal, tumor=tumor))
         .add(VariantCaller(library="mutect2", tumor=tumor))
         .add(VariantCaller(library="mutect2", germline=normal, tumor=tumor, bed_file=str(HC_BED), name="paired_bed"))
+        .add(VariantCaller(library="varscan", germline=normal, tumor=tumor))
+        .add(VariantCaller(library="varscan", germline=normal, tumor=tumor, bed_file=str(HC_BED), name="varscan_bed"))
     )
     workdir = tmp_path_factory.mktemp("work")
     params = pipeline.build(workdir=str(workdir), cpus=8, memory="12 GB")
@@ -101,11 +103,43 @@ def test_mutect2_bed(results, tmp_path):
     assert score(vcf, tmp_path) == (104, 3, 3)
 
 
+def test_varscan_paired(results, tmp_path):
+    # Main file: SNPs + indels that processSomatic marks Somatic. All of VarScan's records are PASS.
+    vcf = results / "vcf" / "varscan" / "seqc2_normal_seqc2_tumor_varscan.vcf.gz"
+
+    assert count_records(vcf) == 246
+    assert score(vcf, tmp_path) == (100, 92, 7)
+
+
+def test_varscan_files(results, tmp_path):
+    out = results / "vcf" / "varscan"
+    name = "seqc2_normal_seqc2_tumor_varscan"
+
+    # The main file is the two .Somatic files together
+    assert count_records(out / f"snp_{name}.Somatic.vcf.gz") == 220
+    assert count_records(out / f"indel_{name}.Somatic.vcf.gz") == 26
+    # COSAP's step output, the raw SNP file, has germline and LOH sites too
+    assert count_records(out / f"snp_{name}.vcf.gz") == 4488
+    assert score(out / f"snp_{name}.vcf.gz", tmp_path) == (99, 3984, 8)
+    # processSomatic's high-confidence subset
+    assert score(out / f"snp_{name}.Somatic.hc.vcf.gz", tmp_path) == (95, 25, 12)
+
+
+def test_varscan_bed(results, tmp_path):
+    # mpileup only inside the high-confidence regions: same calls there
+    vcf = results / "vcf" / "varscan" / "varscan_bed.vcf.gz"
+
+    assert count_records(vcf) == 192
+    assert score(vcf, tmp_path) == (100, 92, 7)
+
+
 def test_variants_json(results):
     entries = json.loads((results / "variants.json").read_text())
 
     assert sorted((e["name"], e["sample"], e["mapper"]) for e in entries) == [
         ("paired_bed", "seqc2_normal", "bam"),
         ("seqc2_normal_seqc2_tumor_mutect2", "seqc2_normal", "bam"),
+        ("seqc2_normal_seqc2_tumor_varscan", "seqc2_normal", "bam"),
         ("seqc2_tumor_mutect2", "seqc2_tumor", "bam"),
+        ("varscan_bed", "seqc2_normal", "bam"),
     ]

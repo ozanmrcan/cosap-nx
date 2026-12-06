@@ -10,10 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Bowtie2 mapper (`library="bowtie2"`, `"bowtie"` also works), COSAP's bowtie2 + samtools sort. Needs the index next to the fasta (`bowtie2-build <ref> <ref>`)
 - Somatic calling with GATK Mutect2 (`VariantCaller(library="mutect2")`, `"mutect"` also works): tumor + normal or tumor-only, then FilterMutectCalls and the SNP/indel/other split, like COSAP
-- `VariantCaller(bed_file=)`, used by Mutect2
+- `VariantCaller(bed_file=)`, used by Mutect2 and VarScan somatic
 - Germline calling with VarScan (`VariantCaller(library="varscan_germline")`): COSAP's samtools mpileup | varscan mpileup2snp, so SNPs only. Adds `--output-vcf 1`, which COSAP leaves out (it saves VarScan's table format as `.vcf`)
 - Slow test: a real 3x3 (BWA/BWA2/Bowtie2 x DeepVariant/HaplotypeCaller/VarScan) on the 10p1mb chr20 FASTQ, scored against the truth set, plus BAM -> VarScan
-- Slow test on a real tumor/normal pair (SEQC2 HCC1395, chr17 slice) scored against the SEQC2 truth set
+- Somatic calling with VarScan (`VariantCaller(library="varscan")`, `"varscan2"` also works): COSAP's samtools mpileup of normal + tumor | varscan somatic, then processSomatic. Needs a normal. The step's VCF is the SNP + indel calls processSomatic marks Somatic; COSAP's is the raw SNP output, which also holds every germline and LOH site
+- Slow test on a real tumor/normal pair (SEQC2 HCC1395, chr17 slice) scored against the SEQC2 truth set, for Mutect2 and VarScan
 
 ## [0.4.0] - 2026-11-29
 
