@@ -78,7 +78,7 @@ config = Pipeline(ref_fasta="/refs/ref.fasta").add(caller).build(workdir="./anal
 
 You only need to add the caller. The mapper comes with it because the caller reads from it. The BAM is kept in `results/bam/bwa/sample_bwa.bam`.
 
-The reference needs a BWA index for `bwa` (`bwa index ref.fasta`) and a BWA-MEM2 index for `bwa2` (`bwa-mem2 index ref.fasta`).
+The reference needs a BWA index for `bwa` (`bwa index ref.fasta`) a BWA-MEM2 index for `bwa2` (`bwa-mem2 index ref.fasta`) and a Bowtie2 index for `bowtie2` (`bowtie2-build ref.fasta ref.fasta`, so the index files sit next to the fasta).
 
 ---
 
@@ -88,7 +88,7 @@ This is the main difference from a fixed pipeline: any number of mappers and cal
 
 ```python
 pipeline = Pipeline(ref_fasta="/refs/ref.fasta")
-for m in ["bwa", "bwa2"]:
+for m in ["bwa", "bwa2", "bowtie2"]:
     mapped = Mapper(library=m, input_step=reads, params={"read_groups": {"SM": "sample"}})
     for c in ["deepvariant", "haplotypecaller", "varscan_germline"]:
         pipeline.add(VariantCaller(library=c, germline=mapped))
@@ -96,7 +96,7 @@ for m in ["bwa", "bwa2"]:
 config = pipeline.build(workdir="./matrix")
 ```
 
-This is one Nextflow run with six calling steps. Each mapper runs once, and its BAM goes to all three callers.
+This is one Nextflow run with nine calling steps. Each mapper runs once, and its BAM goes to all three callers.
 
 ---
 

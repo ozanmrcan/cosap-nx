@@ -60,7 +60,7 @@ Mapper(library: str, input_step: Union[List[FastqReader], Trimmer], params: dict
 
 | Argument | Description |
 |----------|-------------|
-| `library` | `"bwa"` or `"bwa2"`. Other names (e.g. `"bowtie2"`) only run with `-stub-run`. |
+| `library` | `"bwa"`, `"bwa2"` or `"bowtie2"` (`"bowtie"` also works). |
 | `input_step` | A FASTQ pair or a `Trimmer`. |
 | `params` | Must contain `read_groups` with at least `SM`, like in COSAP. Other read group fields (`ID`, `LB`, `PL`, `PU`) are optional. |
 
@@ -139,7 +139,7 @@ Checks the inputs, `<ref>`, `<ref>.fai` and the known sites (required if there i
 
 ```python
 pipeline = Pipeline(ref_fasta="ref.fasta")
-for m in ["bwa", "bwa2"]:
+for m in ["bwa", "bwa2", "bowtie2"]:
     mapped = Mapper(library=m, input_step=reads, params={"read_groups": {"SM": "sample"}})
     for c in ["deepvariant", "haplotypecaller", "varscan_germline"]:
         pipeline.add(VariantCaller(library=c, germline=mapped))

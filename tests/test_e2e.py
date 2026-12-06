@@ -40,7 +40,7 @@ def results(tmp_path_factory):
     """
     BAM -> DeepVariant/HaplotypeCaller/VarScan, FASTQ -> BWA/BWA2 -> DeepVariant/HaplotypeCaller,
     FASTQ -> fastp -> BWA -> HaplotypeCaller, FASTQ -> BWA -> MDUP (Picard/Spark) and
-    FASTQ -> BWA -> BQSR (with and without bed), the 2x3 FASTQ 10p1mb -> BWA/BWA2 ->
+    FASTQ -> BWA -> BQSR (with and without bed), the 3x3 FASTQ 10p1mb -> BWA/BWA2/Bowtie2 ->
     DeepVariant/HaplotypeCaller/VarScan, and COSAP's default chain
     FASTQ 10p1mb -> BWA -> MDUP -> BQSR -> HaplotypeCaller in one run.
     """
@@ -57,13 +57,14 @@ def results(tmp_path_factory):
         FastqReader(str(FASTQ_R2), read=2, name=f"{SAMPLE}_fastp"),
     ])
     fastp_bwa = Mapper(library="bwa", input_step=trimmed, params={"read_groups": {"SM": SAMPLE}})
-    # Enough coverage for VarScan (needs 8 reads at a site), so the 2x3 runs on these reads
+    # Enough coverage for VarScan (needs 8 reads at a site), so the 3x3 runs on these reads
     dup_reads = [
         FastqReader(str(DUP_R1), read=1, name=f"{SAMPLE}_10p1mb"),
         FastqReader(str(DUP_R2), read=2, name=f"{SAMPLE}_10p1mb"),
     ]
     dup_bwa = Mapper(library="bwa", params={"read_groups": {"SM": SAMPLE}}, input_step=dup_reads)
     dup_bwa2 = Mapper(library="bwa2", params={"read_groups": {"SM": SAMPLE}}, input_step=dup_reads)
+    dup_bowtie2 = Mapper(library="bowtie2", params={"read_groups": {"SM": SAMPLE}}, input_step=dup_reads)
     # Same reads under their own name again, so the two HaplotypeCaller labels don't clash
     chain_bwa = Mapper(library="bwa", params={"read_groups": {"SM": SAMPLE}}, input_step=[
         FastqReader(str(DUP_R1), read=1, name=f"{SAMPLE}_10p1mb_chain"),
@@ -92,6 +93,9 @@ def results(tmp_path_factory):
         .add(VariantCaller(library="deepvariant", germline=dup_bwa2, params={"model_type": "WGS"}))
         .add(VariantCaller(library="haplotypecaller", germline=dup_bwa2))
         .add(VariantCaller(library="varscan_germline", germline=dup_bwa2))
+        .add(VariantCaller(library="deepvariant", germline=dup_bowtie2, params={"model_type": "WGS"}))
+        .add(VariantCaller(library="haplotypecaller", germline=dup_bowtie2))
+        .add(VariantCaller(library="varscan_germline", germline=dup_bowtie2))
         .add(VariantCaller(library="haplotypecaller", germline=chain))
     )
     workdir = tmp_path_factory.mktemp("work")
@@ -233,17 +237,18 @@ def test_preprocessing_chain(results):
     assert f1_vs_truth(results, f"{SAMPLE}_10p1mb_chain", "bwa_haplotypecaller") == 0.9364
 
 
-def test_matrix_2x3(results):
-    # FASTQ 10p1mb -> bwa/bwa2 x deepvariant/haplotypecaller/varscan_germline, all scored vs truth
+def test_matrix_3x3(results):
+    # FASTQ 10p1mb -> bwa/bwa2/bowtie2 x deepvariant/haplotypecaller/varscan_germline, all scored vs truth
     comparison = results / "comparison" / f"{SAMPLE}_10p1mb"
     overlap = json.loads((comparison / "overlap_summary.json").read_text())
     f1 = {name: m["f1"] for name, m in json.loads((comparison / "metrics_vs_truth.json").read_text()).items()}
 
-    assert len(overlap) == 15
+    assert len(overlap) == 36
     # BWA-MEM2 gives the same calls as BWA here; VarScan calls SNPs only, so it misses the 34 truth indels
     assert f1 == {
         "bwa_deepvariant": 0.8994, "bwa_haplotypecaller": 0.9362, "bwa_varscan_germline": 0.8779,
         "bwa2_deepvariant": 0.8994, "bwa2_haplotypecaller": 0.9362, "bwa2_varscan_germline": 0.8779,
+        "bowtie2_deepvariant": 0.8813, "bowtie2_haplotypecaller": 0.9503, "bowtie2_varscan_germline": 0.8519,
     }
     assert overlap["bwa2_varscan_germline_vs_bwa_varscan_germline"]["jaccard_similarity"] == 1.0
     assert count_records(results / "vcf" / "varscan_germline" / f"{SAMPLE}_10p1mb_bwa_varscan_germline.vcf.gz") == 205

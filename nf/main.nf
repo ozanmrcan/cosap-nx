@@ -7,7 +7,7 @@
  * names the step(s) it reads from as "stage/name". Stages run in a fixed order,
  * each stage can hold any number of steps.
  *
- * Tools with a real process: fastp, bwa, bwa2, markduplicates, bqsr, deepvariant, haplotypecaller, varscan_germline, mutect2.
+ * Tools with a real process: fastp, bwa, bwa2, bowtie2, markduplicates, bqsr, deepvariant, haplotypecaller, varscan_germline, mutect2.
  * Everything else uses the placeholder STEP process and only runs with -stub-run.
  */
 
@@ -18,6 +18,7 @@ import groovy.json.JsonOutput
 include { FASTP           } from './modules/fastp'
 include { BWA             } from './modules/bwa'
 include { BWA2            } from './modules/bwa2'
+include { BOWTIE2         } from './modules/bowtie2'
 include { MARKDUPLICATES  } from './modules/markduplicates'
 include { BQSR            } from './modules/bqsr'
 include { DEEPVARIANT     } from './modules/deepvariant'
@@ -115,7 +116,7 @@ def inputFiles(name, s) {
 workflow {
     def STAGES = ['trim', 'mapping', 'mdup', 'calibrate', 'variant_calling', 'msi', 'genefusion']
     // Tools with a real process, per stage
-    def TOOLS = [trim: ['fastp'], mapping: ['bwa', 'bwa2'], mdup: ['markduplicates'], calibrate: ['bqsr'],
+    def TOOLS = [trim: ['fastp'], mapping: ['bwa', 'bwa2', 'bowtie', 'bowtie2'], mdup: ['markduplicates'], calibrate: ['bqsr'],
                  variant_calling: ['deepvariant', 'haplotypecaller', 'varscan_germline', 'mutect', 'mutect2']]
 
     // Check the graph before running anything
@@ -137,7 +138,7 @@ workflow {
         error "calibrate: BQSR needs known sites, add references.known_sites"
     }
 
-    // Reference fasta plus everything next to it (.fai, .dict, bwa index)
+    // Reference fasta plus everything next to it (.fai, .dict, bwa/bowtie2 index)
     def fasta_path = file(params.references.fasta, checkIfExists: !workflow.stubRun)
     def fasta = Channel.value(fasta_path)
     def ref_index = Channel.value(
@@ -165,12 +166,14 @@ workflow {
     done = done.mix(asRef(trimmed))
 
     def mapping = link('mapping', done).branch { meta, files ->
-        bwa  : meta.library == 'bwa'
-        bwa2 : meta.library == 'bwa2'
-        other: true
+        bwa    : meta.library == 'bwa'
+        bwa2   : meta.library == 'bwa2'
+        bowtie2: meta.library in ['bowtie', 'bowtie2']
+        other  : true
     }
     def mapped = BWA(mapping.bwa, fasta, ref_index)
         .mix(BWA2(mapping.bwa2, fasta, ref_index))
+        .mix(BOWTIE2(mapping.bowtie2, fasta, ref_index))
         .mix(MAPPING_STUB(mapping.other))
     done = done.mix(asRef(mapped))
 
