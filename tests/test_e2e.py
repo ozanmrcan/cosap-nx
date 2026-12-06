@@ -38,10 +38,11 @@ pytestmark = [
 @pytest.fixture(scope="module")
 def results(tmp_path_factory):
     """
-    BAM -> DeepVariant/HaplotypeCaller, FASTQ -> BWA/BWA2 -> DeepVariant/HaplotypeCaller,
+    BAM -> DeepVariant/HaplotypeCaller/VarScan, FASTQ -> BWA/BWA2 -> DeepVariant/HaplotypeCaller,
     FASTQ -> fastp -> BWA -> HaplotypeCaller, FASTQ -> BWA -> MDUP (Picard/Spark) and
-    FASTQ -> BWA -> BQSR (with and without bed), and FASTQ -> BWA -> HaplotypeCaller next to
-    COSAP's default chain FASTQ -> BWA -> MDUP -> BQSR -> HaplotypeCaller in one run.
+    FASTQ -> BWA -> BQSR (with and without bed), the 2x3 FASTQ 10p1mb -> BWA/BWA2 ->
+    DeepVariant/HaplotypeCaller/VarScan, and COSAP's default chain
+    FASTQ 10p1mb -> BWA -> MDUP -> BQSR -> HaplotypeCaller in one run.
     """
     bam = BamReader(str(BAM), name=f"{SAMPLE}_bam")
     reads = [
@@ -56,10 +57,13 @@ def results(tmp_path_factory):
         FastqReader(str(FASTQ_R2), read=2, name=f"{SAMPLE}_fastp"),
     ])
     fastp_bwa = Mapper(library="bwa", input_step=trimmed, params={"read_groups": {"SM": SAMPLE}})
-    dup_bwa = Mapper(library="bwa", params={"read_groups": {"SM": SAMPLE}}, input_step=[
+    # Enough coverage for VarScan (needs 8 reads at a site), so the 2x3 runs on these reads
+    dup_reads = [
         FastqReader(str(DUP_R1), read=1, name=f"{SAMPLE}_10p1mb"),
         FastqReader(str(DUP_R2), read=2, name=f"{SAMPLE}_10p1mb"),
-    ])
+    ]
+    dup_bwa = Mapper(library="bwa", params={"read_groups": {"SM": SAMPLE}}, input_step=dup_reads)
+    dup_bwa2 = Mapper(library="bwa2", params={"read_groups": {"SM": SAMPLE}}, input_step=dup_reads)
     # Same reads under their own name again, so the two HaplotypeCaller labels don't clash
     chain_bwa = Mapper(library="bwa", params={"read_groups": {"SM": SAMPLE}}, input_step=[
         FastqReader(str(DUP_R1), read=1, name=f"{SAMPLE}_10p1mb_chain"),
@@ -71,6 +75,7 @@ def results(tmp_path_factory):
         Pipeline(ref_fasta=str(REF), known_sites=[str(p) for p in KNOWN_SITES])
         .add(VariantCaller(library="deepvariant", germline=bam, params={"model_type": "WGS"}))
         .add(VariantCaller(library="haplotypecaller", germline=bam))
+        .add(VariantCaller(library="varscan_germline", germline=bam))
         .add(VariantCaller(library="deepvariant", germline=bwa, params={"model_type": "WGS"}))
         .add(VariantCaller(library="haplotypecaller", germline=bwa))
         .add(VariantCaller(library="deepvariant", germline=bwa2, params={"model_type": "WGS"}))
@@ -81,7 +86,12 @@ def results(tmp_path_factory):
         .add(MDUP(input_step=dup_bwa, name="picard_mark", spark=False, duplicate_handling_method="mark"))
         .add(Recalibrator(input_step=dup_bwa, name="bqsr"))
         .add(Recalibrator(input_step=dup_bwa, name="bqsr_bed", bed_file=str(BED)))
+        .add(VariantCaller(library="deepvariant", germline=dup_bwa, params={"model_type": "WGS"}))
         .add(VariantCaller(library="haplotypecaller", germline=dup_bwa))
+        .add(VariantCaller(library="varscan_germline", germline=dup_bwa))
+        .add(VariantCaller(library="deepvariant", germline=dup_bwa2, params={"model_type": "WGS"}))
+        .add(VariantCaller(library="haplotypecaller", germline=dup_bwa2))
+        .add(VariantCaller(library="varscan_germline", germline=dup_bwa2))
         .add(VariantCaller(library="haplotypecaller", germline=chain))
     )
     workdir = tmp_path_factory.mktemp("work")
@@ -130,6 +140,14 @@ def test_bam_haplotypecaller(results):
 
     assert count_records(vcf) == 247
     assert f1_vs_truth(results, f"{SAMPLE}_bam", "bam_haplotypecaller") == 0.9359
+
+
+def test_bam_varscan_germline(results):
+    # SNPs only: nearly all misses are the truth set's 34 indels
+    vcf = results / "vcf" / "varscan_germline" / f"{SAMPLE}_bam_varscan_germline.vcf.gz"
+
+    assert count_records(vcf) == 210
+    assert f1_vs_truth(results, f"{SAMPLE}_bam", "bam_varscan_germline") == 0.8677
 
 
 def test_fastq_deepvariant(results):
@@ -213,3 +231,19 @@ def test_preprocessing_chain(results):
     # MDUP + BQSR find the one truth indel plain misses (10008921 C>CA) and add one false positive
     assert count_records(chain) == 251
     assert f1_vs_truth(results, f"{SAMPLE}_10p1mb_chain", "bwa_haplotypecaller") == 0.9364
+
+
+def test_matrix_2x3(results):
+    # FASTQ 10p1mb -> bwa/bwa2 x deepvariant/haplotypecaller/varscan_germline, all scored vs truth
+    comparison = results / "comparison" / f"{SAMPLE}_10p1mb"
+    overlap = json.loads((comparison / "overlap_summary.json").read_text())
+    f1 = {name: m["f1"] for name, m in json.loads((comparison / "metrics_vs_truth.json").read_text()).items()}
+
+    assert len(overlap) == 15
+    # BWA-MEM2 gives the same calls as BWA here; VarScan calls SNPs only, so it misses the 34 truth indels
+    assert f1 == {
+        "bwa_deepvariant": 0.8994, "bwa_haplotypecaller": 0.9362, "bwa_varscan_germline": 0.8779,
+        "bwa2_deepvariant": 0.8994, "bwa2_haplotypecaller": 0.9362, "bwa2_varscan_germline": 0.8779,
+    }
+    assert overlap["bwa2_varscan_germline_vs_bwa_varscan_germline"]["jaccard_similarity"] == 1.0
+    assert count_records(results / "vcf" / "varscan_germline" / f"{SAMPLE}_10p1mb_bwa_varscan_germline.vcf.gz") == 205

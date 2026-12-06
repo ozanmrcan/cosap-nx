@@ -90,13 +90,13 @@ This is the main difference from a fixed pipeline: any number of mappers and cal
 pipeline = Pipeline(ref_fasta="/refs/ref.fasta")
 for m in ["bwa", "bwa2"]:
     mapped = Mapper(library=m, input_step=reads, params={"read_groups": {"SM": "sample"}})
-    for c in ["deepvariant", "haplotypecaller"]:
+    for c in ["deepvariant", "haplotypecaller", "varscan_germline"]:
         pipeline.add(VariantCaller(library=c, germline=mapped))
 
 config = pipeline.build(workdir="./matrix")
 ```
 
-This is one Nextflow run with four calling steps. Each mapper runs once, and its BAM goes to both callers.
+This is one Nextflow run with six calling steps. Each mapper runs once, and its BAM goes to all three callers.
 
 ---
 

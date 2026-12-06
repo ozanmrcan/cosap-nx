@@ -7,7 +7,7 @@
  * names the step(s) it reads from as "stage/name". Stages run in a fixed order,
  * each stage can hold any number of steps.
  *
- * Tools with a real process: fastp, bwa, bwa2, markduplicates, bqsr, deepvariant, haplotypecaller, mutect2.
+ * Tools with a real process: fastp, bwa, bwa2, markduplicates, bqsr, deepvariant, haplotypecaller, varscan_germline, mutect2.
  * Everything else uses the placeholder STEP process and only runs with -stub-run.
  */
 
@@ -22,6 +22,7 @@ include { MARKDUPLICATES  } from './modules/markduplicates'
 include { BQSR            } from './modules/bqsr'
 include { DEEPVARIANT     } from './modules/deepvariant'
 include { HAPLOTYPECALLER } from './modules/haplotypecaller'
+include { VARSCAN_GERMLINE } from './modules/varscan_germline'
 include { MUTECT2         } from './modules/mutect2'
 
 include { STEP as TRIM_STUB     } from './modules/step'
@@ -115,7 +116,7 @@ workflow {
     def STAGES = ['trim', 'mapping', 'mdup', 'calibrate', 'variant_calling', 'msi', 'genefusion']
     // Tools with a real process, per stage
     def TOOLS = [trim: ['fastp'], mapping: ['bwa', 'bwa2'], mdup: ['markduplicates'], calibrate: ['bqsr'],
-                 variant_calling: ['deepvariant', 'haplotypecaller', 'mutect', 'mutect2']]
+                 variant_calling: ['deepvariant', 'haplotypecaller', 'varscan_germline', 'mutect', 'mutect2']]
 
     // Check the graph before running anything
     def known = params.inputs.keySet().collect { "inputs/${it}".toString() }
@@ -193,15 +194,17 @@ workflow {
     done = done.mix(asRef(calibrated))
 
     def calling = link('variant_calling', done).branch { meta, files ->
-        deepvariant    : meta.library == 'deepvariant'
-        haplotypecaller: meta.library == 'haplotypecaller'
-        mutect2        : meta.library in ['mutect', 'mutect2']   // COSAP takes both names
-        other          : true
+        deepvariant     : meta.library == 'deepvariant'
+        haplotypecaller : meta.library == 'haplotypecaller'
+        varscan_germline: meta.library == 'varscan_germline'
+        mutect2         : meta.library in ['mutect', 'mutect2']   // COSAP takes both names
+        other           : true
     }
     DEEPVARIANT(calling.deepvariant, fasta, ref_index)
     def mutect2_in = calling.mutect2.map { meta, files -> [meta, files, meta.bed_file ? file(meta.bed_file) : []] }
     def called = DEEPVARIANT.out[0]
         .mix(HAPLOTYPECALLER(calling.haplotypecaller, fasta, ref_index))
+        .mix(VARSCAN_GERMLINE(calling.varscan_germline, fasta, ref_index))
         .mix(MUTECT2(mutect2_in, fasta, ref_index).vcf)
         .mix(CALLING_STUB(calling.other))
     done = done.mix(asRef(called))

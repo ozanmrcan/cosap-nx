@@ -36,14 +36,14 @@ reads = [
 pipeline = Pipeline(ref_fasta="/refs/ref.fasta")
 for mapper in ["bwa", "bwa2"]:
     mapped = Mapper(library=mapper, input_step=reads, params={"read_groups": {"SM": "sample"}})
-    for caller in ["deepvariant", "haplotypecaller"]:
+    for caller in ["deepvariant", "haplotypecaller", "varscan_germline"]:
         pipeline.add(VariantCaller(library=caller, germline=mapped))
 
 config = pipeline.build(workdir="./workdir")
 results = PipelineRunner().run_pipeline(config, compare=True, truth_vcf="/data/truth.vcf.gz")
 ```
 
-The mapper is added automatically because the callers read from it. Steps get COSAP-style names (`sample_bwa`, `sample_bwa_deepvariant`), and each mapper runs once even though two callers read from it.
+The mapper is added automatically because the callers read from it. Steps get COSAP-style names (`sample_bwa`, `sample_bwa_deepvariant`), and each mapper runs once even though three callers read from it.
 
 Starting from a BAM:
 
@@ -67,7 +67,7 @@ More in [examples/](examples/) and the [user guide](docs/USER_GUIDE.md).
 | `Mapper(library, input_step, params)` | mapping | `bwa`, `bwa2` |
 | `MDUP(input_step, spark=True, duplicate_handling_method="delete")` | mdup | Picard MarkDuplicates, GATK MarkDuplicatesSpark |
 | `Recalibrator(input_step, bed_file=None)` | calibrate | GATK BQSR |
-| `VariantCaller(library, germline, tumor, params, gvcf, bed_file)` | variant_calling | `deepvariant`, `haplotypecaller`, `mutect2` |
+| `VariantCaller(library, germline, tumor, params, gvcf, bed_file)` | variant_calling | `deepvariant`, `haplotypecaller`, `varscan_germline`, `mutect2` |
 
 Any other step or tool can already be put in a pipeline and tested with `-stub-run`, which runs placeholders instead of tools. A normal run stops and tells you which tool isn't supported yet.
 

@@ -98,12 +98,14 @@ VariantCaller(
 
 | Argument | Description |
 |----------|-------------|
-| `library` | `"deepvariant"`, `"haplotypecaller"` or `"mutect2"` (`"mutect"` also works, as in COSAP). Others (e.g. `"strelka"`) only run with `-stub-run`. |
+| `library` | `"deepvariant"`, `"haplotypecaller"`, `"varscan_germline"` or `"mutect2"` (`"mutect"` also works, as in COSAP). Others (e.g. `"strelka"`) only run with `-stub-run`. |
 | `germline` | The normal sample. Germline callers only use this one. |
 | `tumor` | The tumor sample, for somatic callers. |
 | `params` | DeepVariant: `model_type` (`WGS`, `WES` or `PACBIO`, default `WGS`). Mutect2: `germline_sample_name`, the SM of the normal (read from the normal BAM if not given). |
 | `gvcf` | DeepVariant writes a gVCF next to the VCF. HaplotypeCaller writes only the gVCF, as in COSAP. |
 | `bed_file` | Mutect2 only calls in these regions. |
+
+VarScan (`varscan_germline`) runs COSAP's `samtools mpileup | varscan mpileup2snp`, so it calls SNPs only, never indels. Its output is a real VCF (COSAP's command leaves out `--output-vcf`); the sample column is VarScan's default `Sample1`.
 
 Mutect2 runs tumor-only when there's no `germline`. Its VCF in `results/vcf/mutect2/<name>.vcf.gz` is FilterMutectCalls' output (every call, with PASS or the filter that failed); next to it are the unfiltered calls and the PASS calls split into `snp_`, `indel_` and `other_variants_<name>.vcf.gz`, as in COSAP.
 
@@ -139,7 +141,7 @@ Checks the inputs, `<ref>`, `<ref>.fai` and the known sites (required if there i
 pipeline = Pipeline(ref_fasta="ref.fasta")
 for m in ["bwa", "bwa2"]:
     mapped = Mapper(library=m, input_step=reads, params={"read_groups": {"SM": "sample"}})
-    for c in ["deepvariant", "haplotypecaller"]:
+    for c in ["deepvariant", "haplotypecaller", "varscan_germline"]:
         pipeline.add(VariantCaller(library=c, germline=mapped))
 config = pipeline.build(workdir="./workdir")
 ```

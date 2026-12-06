@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Somatic calling with GATK Mutect2 (`VariantCaller(library="mutect2")`, `"mutect"` also works): tumor + normal or tumor-only, then FilterMutectCalls and the SNP/indel/other split, like COSAP
 - `VariantCaller(bed_file=)`, used by Mutect2
+- Germline calling with VarScan (`VariantCaller(library="varscan_germline")`): COSAP's samtools mpileup | varscan mpileup2snp, so SNPs only. Adds `--output-vcf 1`, which COSAP leaves out (it saves VarScan's table format as `.vcf`)
+- Slow test: a real 2x3 (BWA/BWA2 x DeepVariant/HaplotypeCaller/VarScan) on the 10p1mb chr20 FASTQ, scored against the truth set, plus BAM -> VarScan
 - Slow test on a real tumor/normal pair (SEQC2 HCC1395, chr17 slice) scored against the SEQC2 truth set
 
 ## [0.4.0] - 2026-11-29
