@@ -7,7 +7,7 @@ import pytest
 
 from cosap_nx import BamReader, Pipeline, PipelineRunner, VariantCaller
 
-# One full Nextflow run of Mutect2 and VarScan somatic on a real tumor/normal pair. Run with: pytest -m slow
+# One full Nextflow run of Mutect2, VarScan somatic and SomaticSniper on a real tumor/normal pair. Run with: pytest -m slow
 #
 # SEQC2 somatic reference (Fang et al. 2021): HCC1395 breast cancer cell line (tumor) and
 # HCC1395BL (normal, same patient), WGS from Fudan (WGS_FD_T_1 / WGS_FD_N_1), cut to
@@ -32,7 +32,7 @@ pytestmark = [
 
 @pytest.fixture(scope="module")
 def results(tmp_path_factory):
-    """Mutect2 tumor + normal, tumor-only, and tumor + normal with a bed file; VarScan with and without the bed."""
+    """Mutect2 tumor + normal, tumor-only, and tumor + normal with a bed file; VarScan with and without the bed; SomaticSniper."""
     normal = BamReader(str(NORMAL), name="seqc2_normal")
     tumor = BamReader(str(TUMOR), name="seqc2_tumor")
 
@@ -43,6 +43,7 @@ def results(tmp_path_factory):
         .add(VariantCaller(library="mutect2", germline=normal, tumor=tumor, bed_file=str(HC_BED), name="paired_bed"))
         .add(VariantCaller(library="varscan", germline=normal, tumor=tumor))
         .add(VariantCaller(library="varscan", germline=normal, tumor=tumor, bed_file=str(HC_BED), name="varscan_bed"))
+        .add(VariantCaller(library="somaticsniper", germline=normal, tumor=tumor))
     )
     workdir = tmp_path_factory.mktemp("work")
     params = pipeline.build(workdir=str(workdir), cpus=8, memory="12 GB")
@@ -58,9 +59,9 @@ def count_records(vcf, pass_only=False):
 
 
 def score(vcf, tmp_path):
-    # PASS calls inside the high-confidence regions against the truth set: (TP, FP, FN)
+    # PASS (or unfiltered) calls inside the high-confidence regions against the truth set: (TP, FP, FN)
     calls = tmp_path / "pass.vcf.gz"
-    subprocess.run(["bcftools", "view", "-f", "PASS", "-R", str(HC_BED), str(vcf), "-Oz", "-o", str(calls), "--write-index"],
+    subprocess.run(["bcftools", "view", "-f", "PASS,.", "-R", str(HC_BED), str(vcf), "-Oz", "-o", str(calls), "--write-index"],
                    check=True, capture_output=True)
     out = subprocess.run(["bcftools", "isec", "-n", "+1", "-c", "none", str(calls), str(TRUTH_VCF)],
                          capture_output=True, text=True, check=True).stdout
@@ -133,12 +134,21 @@ def test_varscan_bed(results, tmp_path):
     assert score(vcf, tmp_path) == (100, 92, 7)
 
 
+def test_somaticsniper_paired(results, tmp_path):
+    # SomaticSniper leaves FILTER empty, every record counts
+    vcf = results / "vcf" / "somaticsniper" / "seqc2_normal_seqc2_tumor_somaticsniper.vcf.gz"
+
+    assert count_records(vcf) == 250
+    assert score(vcf, tmp_path) == (97, 95, 10)
+
+
 def test_variants_json(results):
     entries = json.loads((results / "variants.json").read_text())
 
     assert sorted((e["name"], e["sample"], e["mapper"]) for e in entries) == [
         ("paired_bed", "seqc2_normal", "bam"),
         ("seqc2_normal_seqc2_tumor_mutect2", "seqc2_normal", "bam"),
+        ("seqc2_normal_seqc2_tumor_somaticsniper", "seqc2_normal", "bam"),
         ("seqc2_normal_seqc2_tumor_varscan", "seqc2_normal", "bam"),
         ("seqc2_tumor_mutect2", "seqc2_tumor", "bam"),
         ("varscan_bed", "seqc2_normal", "bam"),

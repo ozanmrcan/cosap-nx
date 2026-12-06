@@ -7,7 +7,7 @@
  * names the step(s) it reads from as "stage/name". Stages run in a fixed order,
  * each stage can hold any number of steps.
  *
- * Tools with a real process: fastp, bwa, bwa2, bowtie2, markduplicates, bqsr, deepvariant, haplotypecaller, varscan_germline, mutect2, varscan.
+ * Tools with a real process: fastp, bwa, bwa2, bowtie2, markduplicates, bqsr, deepvariant, haplotypecaller, varscan_germline, mutect2, varscan, somaticsniper.
  * Everything else uses the placeholder STEP process and only runs with -stub-run.
  */
 
@@ -26,6 +26,7 @@ include { HAPLOTYPECALLER } from './modules/haplotypecaller'
 include { VARSCAN_GERMLINE } from './modules/varscan_germline'
 include { MUTECT2         } from './modules/mutect2'
 include { VARSCAN         } from './modules/varscan'
+include { SOMATICSNIPER   } from './modules/somaticsniper'
 
 include { STEP as TRIM_STUB     } from './modules/step'
 include { STEP as MAPPING_STUB  } from './modules/step'
@@ -118,7 +119,7 @@ workflow {
     def STAGES = ['trim', 'mapping', 'mdup', 'calibrate', 'variant_calling', 'msi', 'genefusion']
     // Tools with a real process, per stage
     def TOOLS = [trim: ['fastp'], mapping: ['bwa', 'bwa2', 'bowtie', 'bowtie2'], mdup: ['markduplicates'], calibrate: ['bqsr'],
-                 variant_calling: ['deepvariant', 'haplotypecaller', 'varscan_germline', 'mutect', 'mutect2', 'varscan', 'varscan2']]
+                 variant_calling: ['deepvariant', 'haplotypecaller', 'varscan_germline', 'mutect', 'mutect2', 'varscan', 'varscan2', 'somaticsniper']]
 
     // Check the graph before running anything
     def known = params.inputs.keySet().collect { "inputs/${it}".toString() }
@@ -134,6 +135,9 @@ workflow {
             }
             if (spec.library in ['varscan', 'varscan2'] && !(spec.normal && spec.tumor)) {
                 error "${stage}/${name}: VarScan somatic needs a normal (germline) and a tumor"
+            }
+            if (spec.library == 'somaticsniper' && !(spec.normal && spec.tumor)) {
+                error "${stage}/${name}: SomaticSniper needs a normal (germline) and a tumor"
             }
         }
     }
@@ -206,6 +210,7 @@ workflow {
         varscan_germline: meta.library == 'varscan_germline'
         mutect2         : meta.library in ['mutect', 'mutect2']   // COSAP takes both names
         varscan         : meta.library in ['varscan', 'varscan2']
+        somaticsniper   : meta.library == 'somaticsniper'
         other           : true
     }
     DEEPVARIANT(calling.deepvariant, fasta, ref_index)
@@ -215,6 +220,7 @@ workflow {
         .mix(VARSCAN_GERMLINE(calling.varscan_germline, fasta, ref_index))
         .mix(MUTECT2(calling.mutect2.map(withBed), fasta, ref_index).vcf)
         .mix(VARSCAN(calling.varscan.map(withBed), fasta, ref_index).vcf)
+        .mix(SOMATICSNIPER(calling.somaticsniper, fasta, ref_index))
         .mix(CALLING_STUB(calling.other))
     done = done.mix(asRef(called))
 

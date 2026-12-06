@@ -77,6 +77,7 @@ def test_somatic_preprocessing_chain(tmp_path):
         .add(VariantCaller(library="mutect", germline=normal, tumor=tumor))
         .add(VariantCaller(library="mutect2", tumor=tumor))
         .add(VariantCaller(library="varscan", germline=normal, tumor=tumor))
+        .add(VariantCaller(library="somaticsniper", germline=normal, tumor=tumor))
         .add(VariantCaller(library="strelka", germline=normal, tumor=tumor))
     )
     results = stub_run(pipeline, tmp_path)
@@ -93,10 +94,12 @@ def test_somatic_preprocessing_chain(tmp_path):
     assert {p.name for p in (results / "vcf" / "varscan").iterdir()} == {
         f"{name}.vcf.gz", f"{name}.vcf.gz.tbi", f"snp_{name}.vcf.gz", f"indel_{name}.vcf.gz"
     }
+    assert (results / "vcf" / "somaticsniper" / "normal_bwa_tumor_bwa_somaticsniper.vcf.gz").exists()
     # Only the main VCF goes to variants.json
     entries = json.loads((results / "variants.json").read_text())
     assert sorted((Path(e["path"]).name, e["sample"]) for e in entries) == [
         ("normal_bwa_tumor_bwa_mutect.vcf.gz", "normal"),
+        ("normal_bwa_tumor_bwa_somaticsniper.vcf.gz", "normal"),
         ("normal_bwa_tumor_bwa_strelka.vcf", "normal"),
         ("normal_bwa_tumor_bwa_varscan.vcf.gz", "normal"),
         ("tumor_bwa_mutect2.vcf.gz", "tumor"),
@@ -109,12 +112,13 @@ def test_somatic_preprocessing_chain(tmp_path):
     )
 
 
-def test_varscan_needs_normal(tmp_path):
-    # VarScan somatic compares tumor against normal, a tumor-only step stops before anything runs
+@pytest.mark.parametrize("library, tool", [("varscan", "VarScan somatic"), ("somaticsniper", "SomaticSniper")])
+def test_needs_normal(tmp_path, library, tool):
+    # These compare tumor against normal, a tumor-only step stops before anything runs
     tumor = Mapper(library="bwa", input_step=reads(tmp_path, "tumor"), params={"read_groups": {"SM": "tumor"}})
-    pipeline = Pipeline().add(VariantCaller(library="varscan", tumor=tumor))
+    pipeline = Pipeline().add(VariantCaller(library=library, tumor=tumor))
 
     with pytest.raises(subprocess.CalledProcessError) as error:
         stub_run(pipeline, tmp_path)
-    assert "VarScan somatic needs a normal (germline) and a tumor" in error.value.stdout.decode()
+    assert f"{tool} needs a normal (germline) and a tumor" in error.value.stdout.decode()
     assert not (tmp_path / "work" / "results" / "bam").exists()
