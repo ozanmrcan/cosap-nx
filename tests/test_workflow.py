@@ -122,3 +122,15 @@ def test_needs_normal(tmp_path, library, tool):
         stub_run(pipeline, tmp_path)
     assert f"{tool} needs a normal (germline) and a tumor" in error.value.stdout.decode()
     assert not (tmp_path / "work" / "results" / "bam").exists()
+
+
+def test_bed_file_not_supported(tmp_path):
+    # A caller that would ignore bed_file stops before anything runs, instead of calling everywhere
+    (tmp_path / "regions.bed").touch()
+    sample = Mapper(library="bwa", input_step=reads(tmp_path, "sample"), params={"read_groups": {"SM": "sample"}})
+    pipeline = Pipeline().add(VariantCaller(library="haplotypecaller", germline=sample, bed_file=str(tmp_path / "regions.bed")))
+
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        stub_run(pipeline, tmp_path)
+    assert "haplotypecaller does not support bed_file" in error.value.stdout.decode()
+    assert not (tmp_path / "work" / "results" / "bam").exists()

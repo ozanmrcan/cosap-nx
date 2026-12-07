@@ -120,6 +120,8 @@ workflow {
     // Tools with a real process, per stage
     def TOOLS = [trim: ['fastp'], mapping: ['bwa', 'bwa2', 'bowtie', 'bowtie2'], mdup: ['markduplicates'], calibrate: ['bqsr'],
                  variant_calling: ['deepvariant', 'haplotypecaller', 'varscan_germline', 'mutect', 'mutect2', 'varscan', 'varscan2', 'somaticsniper']]
+    // Callers that call only in bed_file's regions; the others would ignore it, so it's an error for them
+    def BED_CALLERS = ['mutect', 'mutect2', 'varscan', 'varscan2']
 
     // Check the graph before running anything
     def known = params.inputs.keySet().collect { "inputs/${it}".toString() }
@@ -138,6 +140,9 @@ workflow {
             }
             if (spec.library == 'somaticsniper' && !(spec.normal && spec.tumor)) {
                 error "${stage}/${name}: SomaticSniper needs a normal (germline) and a tumor"
+            }
+            if (stage == 'variant_calling' && spec.bed_file && spec.library in TOOLS[stage] && !(spec.library in BED_CALLERS)) {
+                error "${stage}/${name}: ${spec.library} does not support bed_file, only ${BED_CALLERS.join(', ')} do"
             }
         }
     }

@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Somatic calling with SomaticSniper (`VariantCaller(library="somaticsniper")`): COSAP's `bam-somaticsniper -G -L`. Needs a normal, no bed file option (same as COSAP)
 - Slow test on a real tumor/normal pair (SEQC2 HCC1395, chr17 slice) scored against the SEQC2 truth set, for Mutect2, VarScan and SomaticSniper
 
+### Changed
+- `bed_file` on a caller that can't use it (DeepVariant, HaplotypeCaller, VarScan germline, SomaticSniper) stops the workflow before anything runs. COSAP and earlier versions ignored it silently and called everywhere
+
 ## [0.4.0] - 2026-11-29
 
 ### Added

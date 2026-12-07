@@ -103,7 +103,7 @@ VariantCaller(
 | `tumor` | The tumor sample, for somatic callers. |
 | `params` | DeepVariant: `model_type` (`WGS`, `WES` or `PACBIO`, default `WGS`). Mutect2: `germline_sample_name`, the SM of the normal (read from the normal BAM if not given). |
 | `gvcf` | DeepVariant writes a gVCF next to the VCF. HaplotypeCaller writes only the gVCF, as in COSAP. |
-| `bed_file` | Mutect2 and VarScan somatic only call in these regions. |
+| `bed_file` | Mutect2 and VarScan somatic only call in these regions. The other callers would ignore it (as in COSAP), so the workflow stops with an error instead. |
 
 VarScan (`varscan_germline`) runs COSAP's `samtools mpileup | varscan mpileup2snp`, so it calls SNPs only, never indels. Its output is a real VCF (COSAP's command leaves out `--output-vcf`); the sample column is VarScan's default `Sample1`.
 
@@ -111,7 +111,7 @@ Mutect2 runs tumor-only when there's no `germline`. Its VCF in `results/vcf/mute
 
 VarScan somatic (`varscan`) needs both `germline` and `tumor`. It runs COSAP's `samtools mpileup | varscan somatic`, then `varscan processSomatic` on the SNP and the indel output. Its VCF in `results/vcf/varscan/<name>.vcf.gz` holds the SNPs and indels processSomatic marks Somatic. COSAP uses varscan somatic's raw SNP output as the step's VCF instead, but that file has every germline and LOH site too, all with FILTER PASS. The raw files (`snp_`, `indel_<name>.vcf.gz`) and every processSomatic split (`.Somatic`, `.Germline`, `.LOH`, each with a high-confidence `.hc` subset) are next to it.
 
-SomaticSniper (`somaticsniper`) needs both `germline` and `tumor`. It runs COSAP's `bam-somaticsniper -G -L` (no gain-of-reference or LOH sites) and ignores `bed_file`, like COSAP. The FILTER column is empty; the somatic score is in the `SSC` format field.
+SomaticSniper (`somaticsniper`) needs both `germline` and `tumor`. It runs COSAP's `bam-somaticsniper -G -L` (no gain-of-reference or LOH sites). It has no bed file option, like COSAP. The FILTER column is empty; the somatic score is in the `SSC` format field.
 
 At least one of `germline` and `tumor` is required. Default name: the input names and the library joined, e.g. `sample_bwa_deepvariant` or `normal_bwa_tumor_bwa_mutect`.
 
