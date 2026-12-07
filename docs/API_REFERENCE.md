@@ -98,7 +98,7 @@ VariantCaller(
 
 | Argument | Description |
 |----------|-------------|
-| `library` | `"deepvariant"`, `"haplotypecaller"`, `"varscan_germline"`, `"mutect2"` (`"mutect"` also works, as in COSAP) `"varscan"` (`"varscan2"` also works) or `"somaticsniper"`. Others (e.g. `"strelka"`) only run with `-stub-run`. |
+| `library` | `"deepvariant"`, `"haplotypecaller"`, `"varscan_germline"`, `"mutect2"` (`"mutect"` also works, as in COSAP) `"varscan"` (`"varscan2"` also works), `"somaticsniper"` or `"strelka"`. Others (e.g. `"muse"`) only run with `-stub-run`. |
 | `germline` | The normal sample. Germline callers only use this one. |
 | `tumor` | The tumor sample, for somatic callers. |
 | `params` | DeepVariant: `model_type` (`WGS`, `WES` or `PACBIO`, default `WGS`). Mutect2: `germline_sample_name`, the SM of the normal (read from the normal BAM if not given). |
@@ -112,6 +112,8 @@ Mutect2 runs tumor-only when there's no `germline`. Its VCF in `results/vcf/mute
 VarScan somatic (`varscan`) needs both `germline` and `tumor`. It runs COSAP's `samtools mpileup | varscan somatic`, then `varscan processSomatic` on the SNP and the indel output. Its VCF in `results/vcf/varscan/<name>.vcf.gz` holds the SNPs and indels processSomatic marks Somatic. COSAP uses varscan somatic's raw SNP output as the step's VCF instead, but that file has every germline and LOH site too, all with FILTER PASS. The raw files (`snp_`, `indel_<name>.vcf.gz`) and every processSomatic split (`.Somatic`, `.Germline`, `.LOH`, each with a high-confidence `.hc` subset) are next to it.
 
 SomaticSniper (`somaticsniper`) needs both `germline` and `tumor`. It runs COSAP's `bam-somaticsniper -G -L` (no gain-of-reference or LOH sites). It has no bed file option, like COSAP. The FILTER column is empty; the somatic score is in the `SSC` format field.
+
+Strelka (`strelka`) needs both `germline` and `tumor`. It runs COSAP's `configureStrelkaSomaticWorkflow.py` and `runWorkflow.py`, with no bed file option and no Manta, like COSAP. Its VCF in `results/vcf/strelka/<name>.vcf.gz` holds the somatic SNVs and indels together (COSAP's step VCF is the SNVs only); Strelka's own files are next to it as `snp_` and `indel_<name>.vcf.gz`. Most records are filtered (`LowEVS`), so use the PASS calls for counts.
 
 At least one of `germline` and `tumor` is required. Default name: the input names and the library joined, e.g. `sample_bwa_deepvariant` or `normal_bwa_tumor_bwa_mutect`.
 

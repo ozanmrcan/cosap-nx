@@ -79,6 +79,7 @@ def test_somatic_preprocessing_chain(tmp_path):
         .add(VariantCaller(library="varscan", germline=normal, tumor=tumor))
         .add(VariantCaller(library="somaticsniper", germline=normal, tumor=tumor))
         .add(VariantCaller(library="strelka", germline=normal, tumor=tumor))
+        .add(VariantCaller(library="muse", germline=normal, tumor=tumor))
     )
     results = stub_run(pipeline, tmp_path)
 
@@ -95,24 +96,29 @@ def test_somatic_preprocessing_chain(tmp_path):
         f"{name}.vcf.gz", f"{name}.vcf.gz.tbi", f"snp_{name}.vcf.gz", f"indel_{name}.vcf.gz"
     }
     assert (results / "vcf" / "somaticsniper" / "normal_bwa_tumor_bwa_somaticsniper.vcf.gz").exists()
+    name = "normal_bwa_tumor_bwa_strelka"
+    assert {p.name for p in (results / "vcf" / "strelka").iterdir()} == {
+        f"{name}.vcf.gz", f"{name}.vcf.gz.tbi", f"snp_{name}.vcf.gz", f"indel_{name}.vcf.gz"
+    }
     # Only the main VCF goes to variants.json
     entries = json.loads((results / "variants.json").read_text())
     assert sorted((Path(e["path"]).name, e["sample"]) for e in entries) == [
+        ("normal_bwa_tumor_bwa_muse.vcf", "normal"),
         ("normal_bwa_tumor_bwa_mutect.vcf.gz", "normal"),
         ("normal_bwa_tumor_bwa_somaticsniper.vcf.gz", "normal"),
-        ("normal_bwa_tumor_bwa_strelka.vcf", "normal"),
+        ("normal_bwa_tumor_bwa_strelka.vcf.gz", "normal"),
         ("normal_bwa_tumor_bwa_varscan.vcf.gz", "normal"),
         ("tumor_bwa_mutect2.vcf.gz", "tumor"),
     ]
     # The placeholder writes "<tool> on: <input files>", normal first
-    strelka = results / "variant_calling" / "normal_bwa_tumor_bwa_strelka.vcf"
-    assert strelka.read_text().strip() == (
-        "strelka on: calibrated_normal_bwa.bam calibrated_normal_bwa.bam.bai "
+    muse = results / "variant_calling" / "normal_bwa_tumor_bwa_muse.vcf"
+    assert muse.read_text().strip() == (
+        "muse on: calibrated_normal_bwa.bam calibrated_normal_bwa.bam.bai "
         "calibrated_tumor_bwa.bam calibrated_tumor_bwa.bam.bai"
     )
 
 
-@pytest.mark.parametrize("library, tool", [("varscan", "VarScan somatic"), ("somaticsniper", "SomaticSniper")])
+@pytest.mark.parametrize("library, tool", [("varscan", "VarScan somatic"), ("somaticsniper", "SomaticSniper"), ("strelka", "Strelka")])
 def test_needs_normal(tmp_path, library, tool):
     # These compare tumor against normal, a tumor-only step stops before anything runs
     tumor = Mapper(library="bwa", input_step=reads(tmp_path, "tumor"), params={"read_groups": {"SM": "tumor"}})

@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Slow test: a real 3x3 (BWA/BWA2/Bowtie2 x DeepVariant/HaplotypeCaller/VarScan) on the 10p1mb chr20 FASTQ, scored against the truth set, plus BAM -> VarScan
 - Somatic calling with VarScan (`VariantCaller(library="varscan")`, `"varscan2"` also works): COSAP's samtools mpileup of normal + tumor | varscan somatic, then processSomatic. Needs a normal. The step's VCF is the SNP + indel calls processSomatic marks Somatic; COSAP's is the raw SNP output, which also holds every germline and LOH site
 - Somatic calling with SomaticSniper (`VariantCaller(library="somaticsniper")`): COSAP's `bam-somaticsniper -G -L`. Needs a normal, no bed file option (same as COSAP)
-- Slow test on a real tumor/normal pair (SEQC2 HCC1395, chr17 slice) scored against the SEQC2 truth set, for Mutect2, VarScan and SomaticSniper
+- Somatic calling with Strelka2 (`VariantCaller(library="strelka")`): COSAP's configure + runWorkflow. Needs a normal, no bed file option. The step's VCF is the SNVs + indels; COSAP's is the SNVs only
+- Slow test on a real tumor/normal pair (SEQC2 HCC1395, chr17 slice) scored against the SEQC2 truth set, for Mutect2, VarScan, SomaticSniper and Strelka
 
 ### Changed
 - `bed_file` on a caller that can't use it (DeepVariant, HaplotypeCaller, VarScan germline, SomaticSniper) stops the workflow before anything runs. COSAP and earlier versions ignored it silently and called everywhere

@@ -67,7 +67,7 @@ More in [examples/](examples/) and the [user guide](docs/USER_GUIDE.md).
 | `Mapper(library, input_step, params)` | mapping | `bwa`, `bwa2`, `bowtie2` |
 | `MDUP(input_step, spark=True, duplicate_handling_method="delete")` | mdup | Picard MarkDuplicates, GATK MarkDuplicatesSpark |
 | `Recalibrator(input_step, bed_file=None)` | calibrate | GATK BQSR |
-| `VariantCaller(library, germline, tumor, params, gvcf, bed_file)` | variant_calling | `deepvariant`, `haplotypecaller`, `varscan_germline`, `mutect2`, `varscan`, `somaticsniper` |
+| `VariantCaller(library, germline, tumor, params, gvcf, bed_file)` | variant_calling | `deepvariant`, `haplotypecaller`, `varscan_germline`, `mutect2`, `varscan`, `somaticsniper`, `strelka` |
 
 Any other step or tool can already be put in a pipeline and tested with `-stub-run`, which runs placeholders instead of tools. A normal run stops and tells you which tool isn't supported yet.
 
@@ -136,7 +136,7 @@ nextflow run nf/main.nf -params-file workdir/params.json -stub-run
 pip install -e ".[dev]"
 pytest              # API and comparator, about a second
 pytest -m stub      # workflow wiring with -stub-run, about 20 s
-pytest -m slow      # one real chr20 run and one Mutect2 + VarScan + SomaticSniper run on a tumor/normal pair, about 15 min, needs Docker and ../data
+pytest -m slow      # one real chr20 run and one Mutect2 + VarScan + SomaticSniper + Strelka run on a tumor/normal pair, about 15 min, needs Docker and ../data
 ```
 
 ## Project structure
