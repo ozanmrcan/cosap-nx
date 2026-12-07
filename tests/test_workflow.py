@@ -18,12 +18,14 @@ pytestmark = [
 ]
 
 
-def stub_run(pipeline, tmp_path):
+def stub_run(pipeline, tmp_path, dbsnp=True):
     (tmp_path / "ref.fasta").touch()
     (tmp_path / "ref.fasta.fai").touch()
     (tmp_path / "sites.vcf.gz").touch()
     (tmp_path / "sites.vcf.gz.tbi").touch()
     pipeline.set_reference(str(tmp_path / "ref.fasta")).set_known_sites([str(tmp_path / "sites.vcf.gz")])
+    if dbsnp:
+        pipeline.set_dbsnp(str(tmp_path / "sites.vcf.gz"))
     params = pipeline.build(workdir=str(tmp_path / "work"), cpus=1, memory="1 GB")
     cmd = ["nextflow", "run", str(MAIN_NF), "-params-file", params, "-stub-run"]
     subprocess.run(cmd, cwd=tmp_path / "work", check=True, capture_output=True)
@@ -82,6 +84,7 @@ def test_somatic_preprocessing_chain(tmp_path):
         .add(VariantCaller(library="strelka", germline=normal, tumor=tumor))
         .add(VariantCaller(library="vardict", germline=normal, tumor=tumor, bed_file=str(tmp_path / "regions.bed")))
         .add(VariantCaller(library="muse", germline=normal, tumor=tumor))
+        .add(VariantCaller(library="octopus", germline=normal, tumor=tumor))
     )
     results = stub_run(pipeline, tmp_path)
 
@@ -106,11 +109,15 @@ def test_somatic_preprocessing_chain(tmp_path):
     assert {p.name for p in (results / "vcf" / "vardict").iterdir()} == {
         f"{name}.vcf.gz", f"{name}.vcf.gz.tbi", f"all_{name}.vcf.gz"
     }
+    assert {p.name for p in (results / "vcf" / "muse").iterdir()} == {
+        "normal_bwa_tumor_bwa_muse.vcf.gz", "normal_bwa_tumor_bwa_muse.vcf.gz.tbi"
+    }
     # Only the main VCF goes to variants.json
     entries = json.loads((results / "variants.json").read_text())
     assert sorted((Path(e["path"]).name, e["sample"]) for e in entries) == [
-        ("normal_bwa_tumor_bwa_muse.vcf", "normal"),
+        ("normal_bwa_tumor_bwa_muse.vcf.gz", "normal"),
         ("normal_bwa_tumor_bwa_mutect.vcf.gz", "normal"),
+        ("normal_bwa_tumor_bwa_octopus.vcf", "normal"),
         ("normal_bwa_tumor_bwa_somaticsniper.vcf.gz", "normal"),
         ("normal_bwa_tumor_bwa_strelka.vcf.gz", "normal"),
         ("normal_bwa_tumor_bwa_vardict.vcf.gz", "normal"),
@@ -118,15 +125,15 @@ def test_somatic_preprocessing_chain(tmp_path):
         ("tumor_bwa_mutect2.vcf.gz", "tumor"),
     ]
     # The placeholder writes "<tool> on: <input files>", normal first
-    muse = results / "variant_calling" / "normal_bwa_tumor_bwa_muse.vcf"
-    assert muse.read_text().strip() == (
-        "muse on: calibrated_normal_bwa.bam calibrated_normal_bwa.bam.bai "
+    octopus = results / "variant_calling" / "normal_bwa_tumor_bwa_octopus.vcf"
+    assert octopus.read_text().strip() == (
+        "octopus on: calibrated_normal_bwa.bam calibrated_normal_bwa.bam.bai "
         "calibrated_tumor_bwa.bam calibrated_tumor_bwa.bam.bai"
     )
 
 
 @pytest.mark.parametrize("library, tool", [("varscan", "VarScan somatic"), ("somaticsniper", "SomaticSniper"), ("strelka", "Strelka"),
-                                            ("vardict", "VarDict")])
+                                            ("vardict", "VarDict"), ("muse", "MuSE")])
 def test_needs_normal(tmp_path, library, tool):
     # These compare tumor against normal, a tumor-only step stops before anything runs
     tumor = Mapper(library="bwa", input_step=reads(tmp_path, "tumor"), params={"read_groups": {"SM": "tumor"}})
@@ -159,4 +166,16 @@ def test_vardict_needs_bed(tmp_path):
     with pytest.raises(subprocess.CalledProcessError) as error:
         stub_run(pipeline, tmp_path)
     assert "VarDict needs a bed_file" in error.value.stdout.decode()
+    assert not (tmp_path / "work" / "results" / "bam").exists()
+
+
+def test_muse_needs_dbsnp(tmp_path):
+    # MuSE sump always gets COSAP's dbSNP, the pipeline has to set one
+    normal = Mapper(library="bwa", input_step=reads(tmp_path, "normal"), params={"read_groups": {"SM": "normal"}})
+    tumor = Mapper(library="bwa", input_step=reads(tmp_path, "tumor"), params={"read_groups": {"SM": "tumor"}})
+    pipeline = Pipeline().add(VariantCaller(library="muse", germline=normal, tumor=tumor))
+
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        stub_run(pipeline, tmp_path, dbsnp=False)
+    assert "MuSE needs dbSNP" in error.value.stdout.decode()
     assert not (tmp_path / "work" / "results" / "bam").exists()

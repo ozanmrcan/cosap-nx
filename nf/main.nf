@@ -7,7 +7,7 @@
  * names the step(s) it reads from as "stage/name". Stages run in a fixed order,
  * each stage can hold any number of steps.
  *
- * Tools with a real process: fastp, bwa, bwa2, bowtie2, markduplicates, bqsr, deepvariant, haplotypecaller, varscan_germline, mutect2, varscan, somaticsniper, strelka, vardict.
+ * Tools with a real process: fastp, bwa, bwa2, bowtie2, markduplicates, bqsr, deepvariant, haplotypecaller, varscan_germline, mutect2, varscan, somaticsniper, strelka, vardict, muse.
  * Everything else uses the placeholder STEP process and only runs with -stub-run.
  */
 
@@ -29,6 +29,7 @@ include { VARSCAN         } from './modules/varscan'
 include { SOMATICSNIPER   } from './modules/somaticsniper'
 include { STRELKA         } from './modules/strelka'
 include { VARDICT         } from './modules/vardict'
+include { MUSE            } from './modules/muse'
 
 include { STEP as TRIM_STUB     } from './modules/step'
 include { STEP as MAPPING_STUB  } from './modules/step'
@@ -121,7 +122,7 @@ workflow {
     def STAGES = ['trim', 'mapping', 'mdup', 'calibrate', 'variant_calling', 'msi', 'genefusion']
     // Tools with a real process, per stage
     def TOOLS = [trim: ['fastp'], mapping: ['bwa', 'bwa2', 'bowtie', 'bowtie2'], mdup: ['markduplicates'], calibrate: ['bqsr'],
-                 variant_calling: ['deepvariant', 'haplotypecaller', 'varscan_germline', 'mutect', 'mutect2', 'varscan', 'varscan2', 'somaticsniper', 'strelka', 'vardict', 'vardictjava']]
+                 variant_calling: ['deepvariant', 'haplotypecaller', 'varscan_germline', 'mutect', 'mutect2', 'varscan', 'varscan2', 'somaticsniper', 'strelka', 'vardict', 'vardictjava', 'muse']]
     // Callers that call only in bed_file's regions; the others would ignore it, so it's an error for them
     def BED_CALLERS = ['mutect', 'mutect2', 'varscan', 'varscan2', 'vardict', 'vardictjava']
 
@@ -152,6 +153,12 @@ workflow {
             if (spec.library in ['vardict', 'vardictjava'] && !spec.bed_file) {
                 error "${stage}/${name}: VarDict needs a bed_file"
             }
+            if (spec.library == 'muse' && !(spec.normal && spec.tumor)) {
+                error "${stage}/${name}: MuSE needs a normal (germline) and a tumor"
+            }
+            if (spec.library == 'muse' && !params.references.dbsnp) {
+                error "${stage}/${name}: MuSE needs dbSNP, add references.dbsnp"
+            }
             if (stage == 'variant_calling' && spec.bed_file && spec.library in TOOLS[stage] && !(spec.library in BED_CALLERS)) {
                 error "${stage}/${name}: ${spec.library} does not support bed_file, only ${BED_CALLERS.join(', ')} do"
             }
@@ -173,6 +180,11 @@ workflow {
         (params.references.known_sites ?: []).collectMany { vcf ->
             [file(vcf, checkIfExists: !workflow.stubRun)] + files("${vcf}.{tbi,idx}")
         }
+    )
+
+    // dbSNP for MuSE with its .tbi
+    def dbsnp = Channel.value(
+        params.references.dbsnp ? [file(params.references.dbsnp, checkIfExists: !workflow.stubRun)] + files("${params.references.dbsnp}.tbi") : []
     )
 
     def done = Channel.fromList(
@@ -229,6 +241,7 @@ workflow {
         somaticsniper   : meta.library == 'somaticsniper'
         strelka         : meta.library == 'strelka'
         vardict         : meta.library in ['vardict', 'vardictjava']
+        muse            : meta.library == 'muse'
         other           : true
     }
     DEEPVARIANT(calling.deepvariant, fasta, ref_index)
@@ -241,6 +254,7 @@ workflow {
         .mix(SOMATICSNIPER(calling.somaticsniper, fasta, ref_index))
         .mix(STRELKA(calling.strelka, fasta, ref_index).vcf)
         .mix(VARDICT(calling.vardict.map(withBed), fasta, ref_index).vcf)
+        .mix(MUSE(calling.muse, fasta, ref_index, dbsnp))
         .mix(CALLING_STUB(calling.other))
     done = done.mix(asRef(called))
 

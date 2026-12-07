@@ -7,7 +7,7 @@ import pytest
 
 from cosap_nx import BamReader, Pipeline, PipelineRunner, VariantCaller
 
-# One full Nextflow run of Mutect2, VarScan somatic, SomaticSniper, Strelka and VarDict on a real tumor/normal pair. Run with: pytest -m slow
+# One full Nextflow run of Mutect2, VarScan somatic, SomaticSniper, Strelka, VarDict and MuSE on a real tumor/normal pair. Run with: pytest -m slow
 #
 # SEQC2 somatic reference (Fang et al. 2021): HCC1395 breast cancer cell line (tumor) and
 # HCC1395BL (normal, same patient), WGS from Fudan (WGS_FD_T_1 / WGS_FD_N_1), cut to
@@ -21,6 +21,8 @@ NORMAL = INPUTS / "bam" / "seqc2" / "WGS_FD_N_1.chr17_79_81mb.bam"
 TRUTH_VCF = INPUTS / "benchmark" / "seqc2" / "seqc2_somatic_truth_v1.2.1.chr17_79_81mb.vcf.gz"
 # High-confidence regions of the truth set, calls outside it can't be scored
 HC_BED = INPUTS / "benchmark" / "seqc2" / "High-Confidence_Regions_v1.2.chr17_79_81mb.bed"
+# GATK bundle's hg38 dbSNP 138 (COSAP's) in chr17:79-81 Mb, for MuSE
+DBSNP = INPUTS / "refs" / "known_sites" / "Homo_sapiens_assembly38.dbsnp138.chr17_79_81mb.vcf.gz"
 
 pytestmark = [
     pytest.mark.slow,
@@ -32,12 +34,12 @@ pytestmark = [
 
 @pytest.fixture(scope="module")
 def results(tmp_path_factory):
-    """Mutect2 tumor + normal, tumor-only, and tumor + normal with a bed file; VarScan with and without the bed; SomaticSniper; Strelka; VarDict."""
+    """Mutect2 tumor + normal, tumor-only, and tumor + normal with a bed file; VarScan with and without the bed; SomaticSniper; Strelka; VarDict; MuSE."""
     normal = BamReader(str(NORMAL), name="seqc2_normal")
     tumor = BamReader(str(TUMOR), name="seqc2_tumor")
 
     pipeline = (
-        Pipeline(ref_fasta=str(REF))
+        Pipeline(ref_fasta=str(REF), dbsnp=str(DBSNP))
         .add(VariantCaller(library="mutect2", germline=normal, tumor=tumor))
         .add(VariantCaller(library="mutect2", tumor=tumor))
         .add(VariantCaller(library="mutect2", germline=normal, tumor=tumor, bed_file=str(HC_BED), name="paired_bed"))
@@ -46,6 +48,7 @@ def results(tmp_path_factory):
         .add(VariantCaller(library="somaticsniper", germline=normal, tumor=tumor))
         .add(VariantCaller(library="strelka", germline=normal, tumor=tumor))
         .add(VariantCaller(library="vardict", germline=normal, tumor=tumor, bed_file=str(HC_BED)))
+        .add(VariantCaller(library="muse", germline=normal, tumor=tumor))
     )
     workdir = tmp_path_factory.mktemp("work")
     params = pipeline.build(workdir=str(workdir), cpus=8, memory="12 GB")
@@ -179,11 +182,21 @@ def test_vardict_all(results, tmp_path):
     assert score(vcf, tmp_path) == (102, 4489, 5)
 
 
+def test_muse_paired(results, tmp_path):
+    # SNVs only, so both truth indels are missed. The non-PASS records are MuSE's Tier1-5.
+    vcf = results / "vcf" / "muse" / "seqc2_normal_seqc2_tumor_muse.vcf.gz"
+
+    assert count_records(vcf) == 112
+    assert count_records(vcf, pass_only=True) == 98
+    assert score(vcf, tmp_path) == (96, 0, 11)
+
+
 def test_variants_json(results):
     entries = json.loads((results / "variants.json").read_text())
 
     assert sorted((e["name"], e["sample"], e["mapper"]) for e in entries) == [
         ("paired_bed", "seqc2_normal", "bam"),
+        ("seqc2_normal_seqc2_tumor_muse", "seqc2_normal", "bam"),
         ("seqc2_normal_seqc2_tumor_mutect2", "seqc2_normal", "bam"),
         ("seqc2_normal_seqc2_tumor_somaticsniper", "seqc2_normal", "bam"),
         ("seqc2_normal_seqc2_tumor_strelka", "seqc2_normal", "bam"),

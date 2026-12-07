@@ -274,10 +274,12 @@ class Pipeline:
 
     Steps that feed an added step are included automatically.
     known_sites are the VCFs for BQSR (e.g. dbSNP, Mills, 1000G), each with a .tbi or .idx.
+    dbsnp is the bgzipped dbSNP VCF (with a .tbi) for MuSE, like COSAP's LibraryPaths.DBSNP.
     """
 
     ref_fasta: Optional[str] = None
     known_sites: List[str] = field(default_factory=list)
+    dbsnp: Optional[str] = None
     steps: List[Step] = field(default_factory=list)
 
     def add(self, step: Step) -> "Pipeline":
@@ -292,6 +294,10 @@ class Pipeline:
 
     def set_known_sites(self, known_sites: List[str]) -> "Pipeline":
         self.known_sites = known_sites
+        return self
+
+    def set_dbsnp(self, dbsnp: str) -> "Pipeline":
+        self.dbsnp = dbsnp
         return self
 
     def build(self, workdir: str, cpus: int = 4, memory: str = "8 GB") -> str:
@@ -320,6 +326,13 @@ class Pipeline:
             if not any(os.path.isfile(path + ext) for ext in [".tbi", ".idx"]):
                 raise FileNotFoundError(f"Known sites index not found. Expected: {path}.tbi or {path}.idx")
 
+        dbsnp = os.path.abspath(os.path.normpath(self.dbsnp)) if self.dbsnp else None
+        if dbsnp:
+            if not os.path.isfile(dbsnp):
+                raise FileNotFoundError(f"dbSNP file not found: {dbsnp}")
+            if not os.path.isfile(dbsnp + ".tbi"):
+                raise FileNotFoundError(f"dbSNP index not found. Expected: {dbsnp}.tbi")
+
         workdir = os.path.abspath(workdir)
         outdir = os.path.join(workdir, "results")
 
@@ -337,6 +350,8 @@ class Pipeline:
         references = {"fasta": ref_fasta}
         if known_sites:
             references["known_sites"] = known_sites
+        if dbsnp:
+            references["dbsnp"] = dbsnp
 
         config = {
             "version": version("cosap-nx"),

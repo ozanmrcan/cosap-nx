@@ -141,6 +141,22 @@ def test_missing_known_sites_index(files, tmp_path):
         build(files, tmp_path, caller)
 
 
+def test_dbsnp(files, tmp_path):
+    # Pipeline-level like known_sites; main.nf checks that a muse step has one
+    caller = VariantCaller(library="muse", germline=BamReader(files["sample.bam"], name="normal"),
+                           tumor=BamReader(files["sample.bam"], name="tumor"))
+    path = Pipeline(ref_fasta=files["ref.fasta"]).set_dbsnp(files["dbsnp.vcf.gz"]).add(caller).build(workdir=str(tmp_path / "work"))
+
+    assert json.load(open(path))["references"] == {"fasta": files["ref.fasta"], "dbsnp": files["dbsnp.vcf.gz"]}
+
+
+def test_missing_dbsnp_index(files, tmp_path):
+    (tmp_path / "dbsnp.vcf.gz.tbi").unlink()
+    caller = VariantCaller(library="deepvariant", germline=BamReader(files["sample.bam"]))
+    with pytest.raises(FileNotFoundError, match="dbSNP index"):
+        Pipeline(ref_fasta=files["ref.fasta"], dbsnp=files["dbsnp.vcf.gz"]).add(caller).build(workdir=str(tmp_path / "work"))
+
+
 def test_resources_are_defaults(files, tmp_path):
     caller = VariantCaller(library="deepvariant", germline=BamReader(files["sample.bam"]))
     path = Pipeline(ref_fasta=files["ref.fasta"]).add(caller).build(workdir=str(tmp_path / "work"), cpus=2, memory="4 GB")
