@@ -72,6 +72,7 @@ def test_somatic_preprocessing_chain(tmp_path):
         return Recalibrator(input_step=MDUP(input_step=mapped))
 
     normal, tumor = chain("normal"), chain("tumor")
+    (tmp_path / "regions.bed").touch()
     pipeline = (
         Pipeline()
         .add(VariantCaller(library="mutect", germline=normal, tumor=tumor))
@@ -79,6 +80,7 @@ def test_somatic_preprocessing_chain(tmp_path):
         .add(VariantCaller(library="varscan", germline=normal, tumor=tumor))
         .add(VariantCaller(library="somaticsniper", germline=normal, tumor=tumor))
         .add(VariantCaller(library="strelka", germline=normal, tumor=tumor))
+        .add(VariantCaller(library="vardict", germline=normal, tumor=tumor, bed_file=str(tmp_path / "regions.bed")))
         .add(VariantCaller(library="muse", germline=normal, tumor=tumor))
     )
     results = stub_run(pipeline, tmp_path)
@@ -100,6 +102,10 @@ def test_somatic_preprocessing_chain(tmp_path):
     assert {p.name for p in (results / "vcf" / "strelka").iterdir()} == {
         f"{name}.vcf.gz", f"{name}.vcf.gz.tbi", f"snp_{name}.vcf.gz", f"indel_{name}.vcf.gz"
     }
+    name = "normal_bwa_tumor_bwa_vardict"
+    assert {p.name for p in (results / "vcf" / "vardict").iterdir()} == {
+        f"{name}.vcf.gz", f"{name}.vcf.gz.tbi", f"all_{name}.vcf.gz"
+    }
     # Only the main VCF goes to variants.json
     entries = json.loads((results / "variants.json").read_text())
     assert sorted((Path(e["path"]).name, e["sample"]) for e in entries) == [
@@ -107,6 +113,7 @@ def test_somatic_preprocessing_chain(tmp_path):
         ("normal_bwa_tumor_bwa_mutect.vcf.gz", "normal"),
         ("normal_bwa_tumor_bwa_somaticsniper.vcf.gz", "normal"),
         ("normal_bwa_tumor_bwa_strelka.vcf.gz", "normal"),
+        ("normal_bwa_tumor_bwa_vardict.vcf.gz", "normal"),
         ("normal_bwa_tumor_bwa_varscan.vcf.gz", "normal"),
         ("tumor_bwa_mutect2.vcf.gz", "tumor"),
     ]
@@ -118,7 +125,8 @@ def test_somatic_preprocessing_chain(tmp_path):
     )
 
 
-@pytest.mark.parametrize("library, tool", [("varscan", "VarScan somatic"), ("somaticsniper", "SomaticSniper"), ("strelka", "Strelka")])
+@pytest.mark.parametrize("library, tool", [("varscan", "VarScan somatic"), ("somaticsniper", "SomaticSniper"), ("strelka", "Strelka"),
+                                            ("vardict", "VarDict")])
 def test_needs_normal(tmp_path, library, tool):
     # These compare tumor against normal, a tumor-only step stops before anything runs
     tumor = Mapper(library="bwa", input_step=reads(tmp_path, "tumor"), params={"read_groups": {"SM": "tumor"}})
@@ -139,4 +147,16 @@ def test_bed_file_not_supported(tmp_path):
     with pytest.raises(subprocess.CalledProcessError) as error:
         stub_run(pipeline, tmp_path)
     assert "haplotypecaller does not support bed_file" in error.value.stdout.decode()
+    assert not (tmp_path / "work" / "results" / "bam").exists()
+
+
+def test_vardict_needs_bed(tmp_path):
+    # VarDict only calls in a bed file's regions, like COSAP
+    normal = Mapper(library="bwa", input_step=reads(tmp_path, "normal"), params={"read_groups": {"SM": "normal"}})
+    tumor = Mapper(library="bwa", input_step=reads(tmp_path, "tumor"), params={"read_groups": {"SM": "tumor"}})
+    pipeline = Pipeline().add(VariantCaller(library="vardict", germline=normal, tumor=tumor))
+
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        stub_run(pipeline, tmp_path)
+    assert "VarDict needs a bed_file" in error.value.stdout.decode()
     assert not (tmp_path / "work" / "results" / "bam").exists()

@@ -125,7 +125,7 @@ mutect = VariantCaller(library="mutect2", germline=BamReader("normal.bam"), tumo
 
 The filtered VCF keeps every call with its FILTER, so use the PASS calls (or the `snp_`/`indel_` files) for counts. The comparator counts every record, like COSAP's.
 
-VarScan somatic works the same way with `library="varscan"`, but always needs the normal. Its VCF holds only the calls VarScan marks somatic; the germline, LOH and high-confidence (`.hc`) splits are in the same folder. SomaticSniper (`library="somaticsniper"`) and Strelka (`library="strelka"`) also need the normal.
+VarScan somatic works the same way with `library="varscan"`, but always needs the normal. Its VCF holds only the calls VarScan marks somatic; the germline, LOH and high-confidence (`.hc`) splits are in the same folder. SomaticSniper (`library="somaticsniper"`) and Strelka (`library="strelka"`) also need the normal. VarDict (`library="vardict"`) needs the normal and a `bed_file`; its VCF holds the calls VarDict marks somatic (use the PASS ones for counts), and its whole output, germline and LOH sites included, is next to it as `all_<name>.vcf.gz`.
 
 The same chain works for germline callers too (it's COSAP's default germline pipeline):
 

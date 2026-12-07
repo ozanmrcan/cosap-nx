@@ -7,7 +7,7 @@ import pytest
 
 from cosap_nx import BamReader, Pipeline, PipelineRunner, VariantCaller
 
-# One full Nextflow run of Mutect2, VarScan somatic, SomaticSniper and Strelka on a real tumor/normal pair. Run with: pytest -m slow
+# One full Nextflow run of Mutect2, VarScan somatic, SomaticSniper, Strelka and VarDict on a real tumor/normal pair. Run with: pytest -m slow
 #
 # SEQC2 somatic reference (Fang et al. 2021): HCC1395 breast cancer cell line (tumor) and
 # HCC1395BL (normal, same patient), WGS from Fudan (WGS_FD_T_1 / WGS_FD_N_1), cut to
@@ -32,7 +32,7 @@ pytestmark = [
 
 @pytest.fixture(scope="module")
 def results(tmp_path_factory):
-    """Mutect2 tumor + normal, tumor-only, and tumor + normal with a bed file; VarScan with and without the bed; SomaticSniper; Strelka."""
+    """Mutect2 tumor + normal, tumor-only, and tumor + normal with a bed file; VarScan with and without the bed; SomaticSniper; Strelka; VarDict."""
     normal = BamReader(str(NORMAL), name="seqc2_normal")
     tumor = BamReader(str(TUMOR), name="seqc2_tumor")
 
@@ -45,6 +45,7 @@ def results(tmp_path_factory):
         .add(VariantCaller(library="varscan", germline=normal, tumor=tumor, bed_file=str(HC_BED), name="varscan_bed"))
         .add(VariantCaller(library="somaticsniper", germline=normal, tumor=tumor))
         .add(VariantCaller(library="strelka", germline=normal, tumor=tumor))
+        .add(VariantCaller(library="vardict", germline=normal, tumor=tumor, bed_file=str(HC_BED)))
     )
     workdir = tmp_path_factory.mktemp("work")
     params = pipeline.build(workdir=str(workdir), cpus=8, memory="12 GB")
@@ -161,6 +162,23 @@ def test_strelka_split(results):
     assert count_records(out / f"indel_{name}.vcf.gz") == 326
 
 
+def test_vardict_paired(results, tmp_path):
+    # Records VarDict marks StrongSomatic or LikelySomatic, in the high-confidence regions (VarDict needs a bed)
+    vcf = results / "vcf" / "vardict" / "seqc2_normal_seqc2_tumor_vardict.vcf.gz"
+
+    assert count_records(vcf) == 510
+    assert count_records(vcf, pass_only=True) == 244
+    assert score(vcf, tmp_path) == (102, 141, 5)
+
+
+def test_vardict_all(results, tmp_path):
+    # COSAP's step output, var2vcf's whole file, has the germline and LOH sites too, mostly PASS
+    vcf = results / "vcf" / "vardict" / "all_seqc2_normal_seqc2_tumor_vardict.vcf.gz"
+
+    assert count_records(vcf) == 5109
+    assert score(vcf, tmp_path) == (102, 4489, 5)
+
+
 def test_variants_json(results):
     entries = json.loads((results / "variants.json").read_text())
 
@@ -169,6 +187,7 @@ def test_variants_json(results):
         ("seqc2_normal_seqc2_tumor_mutect2", "seqc2_normal", "bam"),
         ("seqc2_normal_seqc2_tumor_somaticsniper", "seqc2_normal", "bam"),
         ("seqc2_normal_seqc2_tumor_strelka", "seqc2_normal", "bam"),
+        ("seqc2_normal_seqc2_tumor_vardict", "seqc2_normal", "bam"),
         ("seqc2_normal_seqc2_tumor_varscan", "seqc2_normal", "bam"),
         ("seqc2_tumor_mutect2", "seqc2_tumor", "bam"),
         ("varscan_bed", "seqc2_normal", "bam"),

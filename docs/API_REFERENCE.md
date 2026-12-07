@@ -98,12 +98,12 @@ VariantCaller(
 
 | Argument | Description |
 |----------|-------------|
-| `library` | `"deepvariant"`, `"haplotypecaller"`, `"varscan_germline"`, `"mutect2"` (`"mutect"` also works, as in COSAP) `"varscan"` (`"varscan2"` also works), `"somaticsniper"` or `"strelka"`. Others (e.g. `"muse"`) only run with `-stub-run`. |
+| `library` | `"deepvariant"`, `"haplotypecaller"`, `"varscan_germline"`, `"mutect2"` (`"mutect"` also works, as in COSAP) `"varscan"` (`"varscan2"` also works), `"somaticsniper"`, `"strelka"` or `"vardict"` (`"vardictjava"` also works). Others (e.g. `"muse"`) only run with `-stub-run`. |
 | `germline` | The normal sample. Germline callers only use this one. |
 | `tumor` | The tumor sample, for somatic callers. |
-| `params` | DeepVariant: `model_type` (`WGS`, `WES` or `PACBIO`, default `WGS`). Mutect2: `germline_sample_name`, the SM of the normal (read from the normal BAM if not given). |
+| `params` | DeepVariant: `model_type` (`WGS`, `WES` or `PACBIO`, default `WGS`). Mutect2: `germline_sample_name`, the SM of the normal (read from the normal BAM if not given). VarDict: `germline_sample_name` and `tumor_sample_name` (read from the BAMs if not given). |
 | `gvcf` | DeepVariant writes a gVCF next to the VCF. HaplotypeCaller writes only the gVCF, as in COSAP. |
-| `bed_file` | Mutect2 and VarScan somatic only call in these regions. The other callers would ignore it (as in COSAP), so the workflow stops with an error instead. |
+| `bed_file` | Mutect2, VarScan somatic and VarDict only call in these regions (VarDict needs one). The other callers would ignore it (as in COSAP), so the workflow stops with an error instead. |
 
 VarScan (`varscan_germline`) runs COSAP's `samtools mpileup | varscan mpileup2snp`, so it calls SNPs only, never indels. Its output is a real VCF (COSAP's command leaves out `--output-vcf`); the sample column is VarScan's default `Sample1`.
 
@@ -114,6 +114,8 @@ VarScan somatic (`varscan`) needs both `germline` and `tumor`. It runs COSAP's `
 SomaticSniper (`somaticsniper`) needs both `germline` and `tumor`. It runs COSAP's `bam-somaticsniper -G -L` (no gain-of-reference or LOH sites). It has no bed file option, like COSAP. The FILTER column is empty; the somatic score is in the `SSC` format field.
 
 Strelka (`strelka`) needs both `germline` and `tumor`. It runs COSAP's `configureStrelkaSomaticWorkflow.py` and `runWorkflow.py`, with no bed file option and no Manta, like COSAP. Its VCF in `results/vcf/strelka/<name>.vcf.gz` holds the somatic SNVs and indels together (COSAP's step VCF is the SNVs only); Strelka's own files are next to it as `snp_` and `indel_<name>.vcf.gz`. Most records are filtered (`LowEVS`), so use the PASS calls for counts.
+
+VarDict (`vardict`) needs `germline`, `tumor` and `bed_file`. It runs COSAP's `vardict-java | testsomatic.R | var2vcf_paired.pl` in the bed's regions. Its VCF in `results/vcf/vardict/<name>.vcf.gz` holds the records VarDict marks `StrongSomatic` or `LikelySomatic` (INFO `STATUS`), with their FILTER, so use the PASS calls for counts. COSAP's step VCF is var2vcf's whole output, which also has every germline and LOH site, mostly PASS; it is next to it as `all_<name>.vcf.gz`.
 
 At least one of `germline` and `tumor` is required. Default name: the input names and the library joined, e.g. `sample_bwa_deepvariant` or `normal_bwa_tumor_bwa_mutect`.
 
