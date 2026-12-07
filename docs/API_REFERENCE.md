@@ -98,10 +98,10 @@ VariantCaller(
 
 | Argument | Description |
 |----------|-------------|
-| `library` | `"deepvariant"`, `"haplotypecaller"`, `"varscan_germline"`, `"mutect2"` (`"mutect"` also works, as in COSAP) `"varscan"` (`"varscan2"` also works), `"somaticsniper"`, `"strelka"`, `"vardict"` (`"vardictjava"` also works) or `"muse"`. Others (e.g. `"octopus"`) only run with `-stub-run`. |
+| `library` | `"deepvariant"`, `"haplotypecaller"`, `"varscan_germline"`, `"mutect2"` (`"mutect"` also works, as in COSAP) `"varscan"` (`"varscan2"` also works), `"somaticsniper"`, `"strelka"`, `"vardict"` (`"vardictjava"` also works), `"muse"` or `"octopus"`. Others (e.g. `"varnet"`) only run with `-stub-run`. |
 | `germline` | The normal sample. Germline callers only use this one. |
 | `tumor` | The tumor sample, for somatic callers. |
-| `params` | DeepVariant: `model_type` (`WGS`, `WES` or `PACBIO`, default `WGS`). Mutect2: `germline_sample_name`, the SM of the normal (read from the normal BAM if not given). VarDict: `germline_sample_name` and `tumor_sample_name` (read from the BAMs if not given). |
+| `params` | DeepVariant: `model_type` (`WGS`, `WES` or `PACBIO`, default `WGS`). Mutect2: `germline_sample_name`, the SM of the normal (read from the normal BAM if not given). VarDict: `germline_sample_name` and `tumor_sample_name` (read from the BAMs if not given). Octopus: `germline_sample_name`, as for Mutect2. |
 | `gvcf` | DeepVariant writes a gVCF next to the VCF. HaplotypeCaller writes only the gVCF, as in COSAP. |
 | `bed_file` | Mutect2, VarScan somatic and VarDict only call in these regions (VarDict needs one). The other callers would ignore it (as in COSAP), so the workflow stops with an error instead. |
 
@@ -118,6 +118,8 @@ Strelka (`strelka`) needs both `germline` and `tumor`. It runs COSAP's `configur
 VarDict (`vardict`) needs `germline`, `tumor` and `bed_file`. It runs COSAP's `vardict-java | testsomatic.R | var2vcf_paired.pl` in the bed's regions. Its VCF in `results/vcf/vardict/<name>.vcf.gz` holds the records VarDict marks `StrongSomatic` or `LikelySomatic` (INFO `STATUS`), with their FILTER, so use the PASS calls for counts. COSAP's step VCF is var2vcf's whole output, which also has every germline and LOH site, mostly PASS; it is next to it as `all_<name>.vcf.gz`.
 
 MuSE (`muse`) needs `germline`, `tumor` and the pipeline's `dbsnp`. It runs COSAP's `MuSE call` and `MuSE sump -E` (exome mode, like COSAP) with dbSNP, no bed file option. SNVs only. Its VCF in `results/vcf/muse/<name>.vcf.gz` has the PASS calls and MuSE's lower tiers (`Tier1`–`Tier5` in FILTER), so use the PASS calls for counts.
+
+Octopus (`octopus`) needs both `germline` and `tumor`. It runs COSAP's `octopus -I normal tumor --normal-sample <name>`, no bed file option. Its VCF in `results/vcf/octopus/<name>.vcf.gz` holds the records Octopus flags `SOMATIC` (INFO), with their FILTER, so use the PASS calls for counts. COSAP's step VCF is Octopus's whole output, which also has the germline calls, about 2,000 of them PASS on the test pair; it is next to it as `all_<name>.vcf.gz`. Octopus is slow: on the 2 Mb SEQC2 test slice it takes about 35 min and uses one core whatever `cpus` is.
 
 At least one of `germline` and `tumor` is required. Default name: the input names and the library joined, e.g. `sample_bwa_deepvariant` or `normal_bwa_tumor_bwa_mutect`.
 

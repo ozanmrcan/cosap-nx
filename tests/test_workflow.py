@@ -85,6 +85,7 @@ def test_somatic_preprocessing_chain(tmp_path):
         .add(VariantCaller(library="vardict", germline=normal, tumor=tumor, bed_file=str(tmp_path / "regions.bed")))
         .add(VariantCaller(library="muse", germline=normal, tumor=tumor))
         .add(VariantCaller(library="octopus", germline=normal, tumor=tumor))
+        .add(VariantCaller(library="varnet", germline=normal, tumor=tumor))
     )
     results = stub_run(pipeline, tmp_path)
 
@@ -112,28 +113,34 @@ def test_somatic_preprocessing_chain(tmp_path):
     assert {p.name for p in (results / "vcf" / "muse").iterdir()} == {
         "normal_bwa_tumor_bwa_muse.vcf.gz", "normal_bwa_tumor_bwa_muse.vcf.gz.tbi"
     }
+    name = "normal_bwa_tumor_bwa_octopus"
+    assert {p.name for p in (results / "vcf" / "octopus").iterdir()} == {
+        f"{name}.vcf.gz", f"{name}.vcf.gz.tbi", f"all_{name}.vcf.gz"
+    }
     # Only the main VCF goes to variants.json
     entries = json.loads((results / "variants.json").read_text())
     assert sorted((Path(e["path"]).name, e["sample"]) for e in entries) == [
         ("normal_bwa_tumor_bwa_muse.vcf.gz", "normal"),
         ("normal_bwa_tumor_bwa_mutect.vcf.gz", "normal"),
-        ("normal_bwa_tumor_bwa_octopus.vcf", "normal"),
+        ("normal_bwa_tumor_bwa_octopus.vcf.gz", "normal"),
         ("normal_bwa_tumor_bwa_somaticsniper.vcf.gz", "normal"),
         ("normal_bwa_tumor_bwa_strelka.vcf.gz", "normal"),
         ("normal_bwa_tumor_bwa_vardict.vcf.gz", "normal"),
+        ("normal_bwa_tumor_bwa_varnet.vcf", "normal"),
         ("normal_bwa_tumor_bwa_varscan.vcf.gz", "normal"),
         ("tumor_bwa_mutect2.vcf.gz", "tumor"),
     ]
     # The placeholder writes "<tool> on: <input files>", normal first
-    octopus = results / "variant_calling" / "normal_bwa_tumor_bwa_octopus.vcf"
-    assert octopus.read_text().strip() == (
-        "octopus on: calibrated_normal_bwa.bam calibrated_normal_bwa.bam.bai "
+    varnet = results / "variant_calling" / "normal_bwa_tumor_bwa_varnet.vcf"
+    assert varnet.read_text().strip() == (
+        "varnet on: calibrated_normal_bwa.bam calibrated_normal_bwa.bam.bai "
         "calibrated_tumor_bwa.bam calibrated_tumor_bwa.bam.bai"
     )
 
 
 @pytest.mark.parametrize("library, tool", [("varscan", "VarScan somatic"), ("somaticsniper", "SomaticSniper"), ("strelka", "Strelka"),
-                                            ("vardict", "VarDict"), ("muse", "MuSE")])
+                                            ("vardict", "VarDict"), ("muse", "MuSE"),
+                                            ("octopus", "Octopus")])
 def test_needs_normal(tmp_path, library, tool):
     # These compare tumor against normal, a tumor-only step stops before anything runs
     tumor = Mapper(library="bwa", input_step=reads(tmp_path, "tumor"), params={"read_groups": {"SM": "tumor"}})

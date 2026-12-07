@@ -18,7 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Somatic calling with Strelka2 (`VariantCaller(library="strelka")`): COSAP's configure + runWorkflow. Needs a normal, no bed file option. The step's VCF is the SNVs + indels; COSAP's is the SNVs only
 - Somatic calling with VarDict (`VariantCaller(library="vardict")`, `"vardictjava"` also works): COSAP's vardict-java | testsomatic.R | var2vcf_paired.pl. Needs a normal and a bed file. The step's VCF is the records VarDict marks StrongSomatic or LikelySomatic; COSAP's is var2vcf's whole output, which also holds every germline and LOH site
 - Somatic calling with MuSE (`VariantCaller(library="muse")`): COSAP's MuSE call + MuSE sump -E with dbSNP. Needs a normal and the new `Pipeline(dbsnp=)` (`set_dbsnp()`, `references.dbsnp`, like COSAP's `LibraryPaths.DBSNP`), no bed file option. SNVs only
-- Slow test on a real tumor/normal pair (SEQC2 HCC1395, chr17 slice) scored against the SEQC2 truth set, for Mutect2, VarScan, SomaticSniper, Strelka, VarDict and MuSE
+- Somatic calling with Octopus (`VariantCaller(library="octopus")`): COSAP's `octopus --normal-sample`. Needs a normal, no bed file option. The step's VCF is the records Octopus flags SOMATIC; COSAP's is Octopus's whole output, which also holds the germline calls
+- Slow test on a real tumor/normal pair (SEQC2 HCC1395, chr17 slice) scored against the SEQC2 truth set, for Mutect2, VarScan, SomaticSniper, Strelka, VarDict, MuSE and Octopus (in its own file, about 35 min)
 
 ### Changed
 - `bed_file` on a caller that can't use it (DeepVariant, HaplotypeCaller, VarScan germline, SomaticSniper) stops the workflow before anything runs. COSAP and earlier versions ignored it silently and called everywhere
