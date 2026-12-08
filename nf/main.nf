@@ -7,7 +7,7 @@
  * names the step(s) it reads from as "stage/name". Stages run in a fixed order,
  * each stage can hold any number of steps.
  *
- * Tools with a real process: fastp, bwa, bwa2, bowtie2, markduplicates, bqsr, deepvariant, haplotypecaller, varscan_germline, mutect2, varscan, somaticsniper, strelka, vardict, muse, octopus.
+ * Tools with a real process: fastp, bwa, bwa2, bowtie2, markduplicates, bqsr, mosdepth, qualimap, deepvariant, haplotypecaller, varscan_germline, mutect2, varscan, somaticsniper, strelka, vardict, muse, octopus.
  * Everything else uses the placeholder STEP process and only runs with -stub-run.
  */
 
@@ -21,6 +21,8 @@ include { BWA2            } from './modules/bwa2'
 include { BOWTIE2         } from './modules/bowtie2'
 include { MARKDUPLICATES  } from './modules/markduplicates'
 include { BQSR            } from './modules/bqsr'
+include { MOSDEPTH        } from './modules/mosdepth'
+include { QUALIMAP        } from './modules/qualimap'
 include { DEEPVARIANT     } from './modules/deepvariant'
 include { HAPLOTYPECALLER } from './modules/haplotypecaller'
 include { VARSCAN_GERMLINE } from './modules/varscan_germline'
@@ -36,6 +38,7 @@ include { STEP as TRIM_STUB     } from './modules/step'
 include { STEP as MAPPING_STUB  } from './modules/step'
 include { STEP as MDUP_STUB     } from './modules/step'
 include { STEP as CALIBRATE_STUB } from './modules/step'
+include { STEP as QC_STUB       } from './modules/step'
 include { STEP as CALLING_STUB  } from './modules/step'
 include { STEP as MSI           } from './modules/step'
 include { STEP as GENEFUSION    } from './modules/step'
@@ -120,9 +123,10 @@ def inputFiles(name, s) {
 }
 
 workflow {
-    def STAGES = ['trim', 'mapping', 'mdup', 'calibrate', 'variant_calling', 'msi', 'genefusion']
+    def STAGES = ['trim', 'mapping', 'mdup', 'calibrate', 'quality_control', 'variant_calling', 'msi', 'genefusion']
     // Tools with a real process, per stage
     def TOOLS = [trim: ['fastp'], mapping: ['bwa', 'bwa2', 'bowtie', 'bowtie2'], mdup: ['markduplicates'], calibrate: ['bqsr'],
+                 quality_control: ['mosdepth', 'qualimap'],
                  variant_calling: ['deepvariant', 'haplotypecaller', 'varscan_germline', 'mutect', 'mutect2', 'varscan', 'varscan2', 'somaticsniper', 'strelka', 'vardict', 'vardictjava', 'muse', 'octopus']]
     // Callers that call only in bed_file's regions; the others would ignore it, so it's an error for them
     def BED_CALLERS = ['mutect', 'mutect2', 'varscan', 'varscan2', 'vardict', 'vardictjava']
@@ -135,6 +139,12 @@ workflow {
         stageSteps(stage).each { name, spec ->
             stepInputs(spec).each { role, ref ->
                 if (!(ref in known)) error "${stage}/${name}: ${role} '${ref}' is not a step in this pipeline"
+                // QC writes reports only, and reads BAMs only
+                if (ref.startsWith('quality_control/')) error "${stage}/${name}: ${role} '${ref}' is a QC step, nothing can read its output"
+                def fastq = ref.startsWith('trim/') || (ref.startsWith('inputs/') && params.inputs[ref - 'inputs/'].type == 'fastq')
+                if (stage == 'quality_control' && (fastq || ref.startsWith('variant_calling/'))) {
+                    error "${stage}/${name}: ${role} '${ref}' is not a BAM, QC needs a mapping, mdup or calibrate step or a BAM input"
+                }
             }
             if (!workflow.stubRun && !(spec.library in (TOOLS[stage] ?: []))) {
                 error "${stage}/${name}: '${spec.library ?: stage}' is not supported yet (only runs with -stub-run)"
@@ -236,6 +246,17 @@ workflow {
         .mix(CALIBRATE_STUB(calibrate.other))
     done = done.mix(asRef(calibrated))
 
+    // QC reports are terminal, nothing reads them, so they don't go back into done
+    def qc = link('quality_control', done).branch { meta, files ->
+        mosdepth: meta.library == 'mosdepth'
+        qualimap: meta.library == 'qualimap'
+        other   : true
+    }
+    def withBed = { meta, files -> [meta, files, meta.bed_file ? file(meta.bed_file) : []] }
+    MOSDEPTH(qc.mosdepth.map(withBed))
+    QUALIMAP(qc.qualimap.map(withBed))
+    QC_STUB(qc.other)
+
     def calling = link('variant_calling', done).branch { meta, files ->
         deepvariant     : meta.library == 'deepvariant'
         haplotypecaller : meta.library == 'haplotypecaller'
@@ -250,7 +271,6 @@ workflow {
         other           : true
     }
     DEEPVARIANT(calling.deepvariant, fasta, ref_index)
-    def withBed = { meta, files -> [meta, files, meta.bed_file ? file(meta.bed_file) : []] }
     def called = DEEPVARIANT.out[0]
         .mix(HAPLOTYPECALLER(calling.haplotypecaller, fasta, ref_index))
         .mix(VARSCAN_GERMLINE(calling.varscan_germline, fasta, ref_index))

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Dict, List, Optional, Union
 
 # Fixed stage order, same as the workflow
-STAGES = ["trim", "mapping", "mdup", "calibrate", "variant_calling"]
+STAGES = ["trim", "mapping", "mdup", "calibrate", "quality_control", "variant_calling"]
 
 
 @dataclass
@@ -211,6 +211,46 @@ class Recalibrator:
 
 
 @dataclass
+class QualityController:
+    """
+    BAM quality control: "mosdepth" (coverage) or "qualimap" (bamqc report).
+    Input is a BAM-producing step or a BamReader. With bed_file, mosdepth also reports
+    coverage per region and qualimap the reads inside the regions. Nothing reads its output.
+    Default name is the input's name, as in COSAP, so a second QC on the same input needs a name.
+    """
+
+    library: str
+    input_step: Union[Mapper, MDUP, Recalibrator, BamReader]
+    bed_file: Optional[str] = None
+    name: Optional[str] = None
+
+    STAGE: ClassVar[str] = "quality_control"
+
+    def __post_init__(self):
+        self.library = self.library.lower()
+
+        if not isinstance(self.input_step, (Mapper, MDUP, Recalibrator, BamReader)):
+            raise TypeError("QualityController needs a BAM: a Mapper, MDUP, Recalibrator or BamReader")
+
+        if self.name is None:
+            self.name = self.input_step.name
+
+        if self.bed_file is not None:
+            self.bed_file = os.path.abspath(os.path.normpath(self.bed_file))
+            if not os.path.isfile(self.bed_file):
+                raise FileNotFoundError(f"BED file not found: {self.bed_file}")
+
+    def _inputs(self) -> Dict[str, Any]:
+        return {"input": self.input_step}
+
+    def _config(self) -> Dict[str, Any]:
+        config = {"library": self.library}
+        if self.bed_file is not None:
+            config["bed_file"] = self.bed_file
+        return config
+
+
+@dataclass
 class VariantCaller:
     """
     Variant calling. germline is the normal sample, tumor the tumor sample
@@ -257,7 +297,7 @@ class VariantCaller:
         return config
 
 
-Step = Union[Trimmer, Mapper, MDUP, Recalibrator, VariantCaller]
+Step = Union[Trimmer, Mapper, MDUP, Recalibrator, QualityController, VariantCaller]
 
 
 @dataclass

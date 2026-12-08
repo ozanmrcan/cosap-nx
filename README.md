@@ -67,6 +67,7 @@ More in [examples/](examples/) and the [user guide](docs/USER_GUIDE.md).
 | `Mapper(library, input_step, params)` | mapping | `bwa`, `bwa2`, `bowtie2` |
 | `MDUP(input_step, spark=True, duplicate_handling_method="delete")` | mdup | Picard MarkDuplicates, GATK MarkDuplicatesSpark |
 | `Recalibrator(input_step, bed_file=None)` | calibrate | GATK BQSR |
+| `QualityController(library, input_step, bed_file=None)` | quality_control | `mosdepth`, `qualimap` |
 | `VariantCaller(library, germline, tumor, params, gvcf, bed_file)` | variant_calling | `deepvariant`, `haplotypecaller`, `varscan_germline`, `mutect2`, `varscan`, `somaticsniper`, `strelka`, `vardict`, `muse`, `octopus` |
 
 Any other step or tool can already be put in a pipeline and tested with `-stub-run`, which runs placeholders instead of tools. A normal run stops and tells you which tool isn't supported yet.
@@ -101,6 +102,8 @@ workdir/
     bam/<mapper>/<step>.bam(.bai)
     bam/mdup/mdup_<step>.bam(.bai)
     bam/calibrate/calibrated_<step>.bam(.bai)
+    bamqc/mosdepth/<step>.mosdepth.summary.txt   # and the coverage distributions
+    bamqc/qualimap/<step>/                       # qualimapReport.html, genome_results.txt
     vcf/<caller>/<step>.vcf.gz(.tbi)      # .g.vcf.gz with gvcf=True
     variants.json
     comparison/<sample>/                  # with compare=True

@@ -5,7 +5,7 @@ v0.4.0 - fastp, markduplicates, bqsr
 v0.3.0 - COSAP-style step graph, BWA-MEM2, comparison after a run
 """
 
-from .api import BamReader, FastqReader, Trimmer, Mapper, MDUP, Recalibrator, VariantCaller, Pipeline
+from .api import BamReader, FastqReader, Trimmer, Mapper, MDUP, Recalibrator, QualityController, VariantCaller, Pipeline
 from .runner import PipelineRunner
 from .comparator import VariantComparator
 
@@ -17,6 +17,7 @@ __all__ = [
     "Mapper",
     "MDUP",
     "Recalibrator",
+    "QualityController",
     "VariantCaller",
     "Pipeline",
     "PipelineRunner",

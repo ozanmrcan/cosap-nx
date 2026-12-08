@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from cosap_nx import MDUP, BamReader, FastqReader, Mapper, Pipeline, Recalibrator, Trimmer, VariantCaller
+from cosap_nx import MDUP, BamReader, FastqReader, Mapper, Pipeline, QualityController, Recalibrator, Trimmer, VariantCaller
 
 # build() only checks that input files exist, so empty placeholder files are enough.
 
@@ -126,6 +126,25 @@ def test_recalibrator(files, tmp_path):
 
     assert config["references"]["known_sites"] == [files["dbsnp.vcf.gz"]]
     assert config["calibrate"]["sample"] == {"input": "inputs/sample", "library": "bqsr", "bed_file": files["regions.bed"]}
+
+
+def test_quality_controller(files, tmp_path):
+    # Default name is the input's, as in COSAP; QC on the same input needs another name
+    bwa = mapper(files)
+    mosdepth = QualityController(library="mosdepth", input_step=bwa, bed_file=files["regions.bed"])
+    qualimap = QualityController(library="Qualimap", input_step=MDUP(input_step=bwa), name="sample_qualimap")
+    config = build(files, tmp_path, mosdepth, qualimap)
+
+    assert config["quality_control"] == {
+        "sample_bwa": {"input": "mapping/sample_bwa", "library": "mosdepth", "bed_file": files["regions.bed"]},
+        "sample_qualimap": {"input": "mdup/sample_bwa", "library": "qualimap"},
+    }
+    assert "variant_calling" not in config
+
+
+def test_quality_controller_needs_bam(files):
+    with pytest.raises(TypeError, match="needs a BAM"):
+        QualityController(library="mosdepth", input_step=fastqs(files))
 
 
 def test_recalibrator_needs_known_sites(files, tmp_path):

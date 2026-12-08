@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from cosap_nx import MDUP, FastqReader, Mapper, Pipeline, Recalibrator, Trimmer, VariantCaller
+from cosap_nx import MDUP, FastqReader, Mapper, Pipeline, QualityController, Recalibrator, Trimmer, VariantCaller
 
 # Runs nf/main.nf with -stub-run: no tools or containers, only checks that
 # every step runs and gets the right inputs. Run with: pytest -m stub
@@ -86,12 +86,21 @@ def test_somatic_preprocessing_chain(tmp_path):
         .add(VariantCaller(library="muse", germline=normal, tumor=tumor))
         .add(VariantCaller(library="octopus", germline=normal, tumor=tumor))
         .add(VariantCaller(library="varnet", germline=normal, tumor=tumor))
+        .add(QualityController(library="mosdepth", input_step=normal, bed_file=str(tmp_path / "regions.bed")))
+        .add(QualityController(library="qualimap", input_step=tumor))
+        .add(QualityController(library="bamstats", input_step=tumor, name="tumor_bamstats"))
     )
     results = stub_run(pipeline, tmp_path)
 
     assert (results / "fastq" / "fastp" / "trimmed_normal_1.fastq.gz").exists()
     assert (results / "bam" / "mdup" / "mdup_normal_bwa.bam").exists()
     assert (results / "bam" / "calibrate" / "calibrated_normal_bwa.bam").exists()
+    # QC reports, named after their input like in COSAP
+    assert (results / "bamqc" / "mosdepth" / "normal_bwa.mosdepth.summary.txt").exists()
+    assert (results / "bamqc" / "qualimap" / "tumor_bwa" / "genome_results.txt").exists()
+    assert (results / "quality_control" / "tumor_bamstats.txt").read_text().strip() == (
+        "bamstats on: calibrated_tumor_bwa.bam calibrated_tumor_bwa.bam.bai"
+    )
     # mutect and mutect2 are the same tool, paired and tumor-only
     names = ["normal_bwa_tumor_bwa_mutect", "tumor_bwa_mutect2"]
     prefixes = ["", "unfiltered_", "snp_", "indel_", "other_variants_"]
@@ -149,6 +158,33 @@ def test_needs_normal(tmp_path, library, tool):
     with pytest.raises(subprocess.CalledProcessError) as error:
         stub_run(pipeline, tmp_path)
     assert f"{tool} needs a normal (germline) and a tumor" in error.value.stdout.decode()
+    assert not (tmp_path / "work" / "results" / "bam").exists()
+
+
+@pytest.mark.parametrize("stage, step, ref, message", [
+    ("quality_control", "sample", "inputs/sample", "'inputs/sample' is not a BAM"),
+    ("variant_calling", "sample_bwa_deepvariant", "quality_control/sample_bwa", "is a QC step, nothing can read its output"),
+])
+def test_qc_graph_checks(tmp_path, stage, step, ref, message):
+    # The API can't build these, a hand-written params.json can
+    sample = Mapper(library="bwa", input_step=reads(tmp_path, "sample"), params={"read_groups": {"SM": "sample"}})
+    pipeline = (
+        Pipeline()
+        .add(QualityController(library="mosdepth", input_step=sample))
+        .add(VariantCaller(library="deepvariant", germline=sample))
+        .add(QualityController(library="qualimap", input_step=sample, name="sample"))
+    )
+    (tmp_path / "ref.fasta").touch()
+    (tmp_path / "ref.fasta.fai").touch()
+    params = Path(pipeline.set_reference(str(tmp_path / "ref.fasta")).build(workdir=str(tmp_path / "work")))
+    config = json.loads(params.read_text())
+    config[stage][step]["normal" if stage == "variant_calling" else "input"] = ref
+    params.write_text(json.dumps(config))
+
+    cmd = ["nextflow", "run", str(MAIN_NF), "-params-file", str(params), "-stub-run"]
+    run = subprocess.run(cmd, cwd=tmp_path / "work", capture_output=True, text=True)
+    assert run.returncode != 0
+    assert message in run.stdout
     assert not (tmp_path / "work" / "results" / "bam").exists()
 
 

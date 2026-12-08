@@ -5,7 +5,7 @@ Everything is imported from `cosap_nx`:
 ```python
 from cosap_nx import (
     FastqReader, BamReader,
-    Trimmer, Mapper, MDUP, Recalibrator, VariantCaller,
+    Trimmer, Mapper, MDUP, Recalibrator, QualityController, VariantCaller,
     Pipeline, PipelineRunner, VariantComparator,
 )
 ```
@@ -81,6 +81,16 @@ Recalibrator(input_step: Union[MDUP, Mapper, BamReader], name: str = None, bed_f
 ```
 
 Base quality score recalibration (GATK BaseRecalibrator + ApplyBQSR). Uses the pipeline's `known_sites`. With `bed_file`, both run only on those regions and the output BAM only has the reads inside them. Keeps its input's name.
+
+### QualityController
+
+```python
+QualityController(library: str, input_step: Union[Mapper, MDUP, Recalibrator, BamReader], bed_file: str = None, name: str = None)
+```
+
+BAM quality control, COSAP's commands. `"mosdepth"` runs `mosdepth -n --fast-mode` and writes `results/bamqc/mosdepth/<name>.mosdepth.summary.txt` and the coverage distribution; with `bed_file` it also reports coverage per region (`--by`, `<name>.regions.bed.gz`). `"qualimap"` runs `qualimap bamqc` and writes its HTML report and `genome_results.txt` to `results/bamqc/qualimap/<name>/`; with `bed_file` it also reports the reads inside the regions (`--feature-file`). Qualimap's Java gets 3/4 of the step's memory.
+
+Keeps its input's name, as in COSAP, so a second QC step on the same input needs its own `name`. Nothing reads its output.
 
 ### VariantCaller
 
@@ -245,7 +255,7 @@ What `build()` writes and `nf/main.nf` reads:
 }
 ```
 
-Each stage (`trim`, `mapping`, `mdup`, `calibrate`, `variant_calling`) maps step names to their settings. Steps refer to their inputs as `"stage/name"`. A step can also have its own `cpus` and `memory`, which override `defaults`.
+Each stage (`trim`, `mapping`, `mdup`, `calibrate`, `quality_control`, `variant_calling`) maps step names to their settings. Steps refer to their inputs as `"stage/name"`. A step can also have its own `cpus` and `memory`, which override `defaults`.
 
 ---
 

@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 
 from conftest import TRUTH_VCF
-from cosap_nx import MDUP, BamReader, FastqReader, Mapper, Pipeline, PipelineRunner, Recalibrator, Trimmer, VariantCaller
+from cosap_nx import (MDUP, BamReader, FastqReader, Mapper, Pipeline, PipelineRunner, QualityController, Recalibrator,
+                      Trimmer, VariantCaller)
 
 # One full Nextflow run on the chr20 inputs in ../data. Run with: pytest -m slow
 
@@ -41,8 +42,9 @@ def results(tmp_path_factory):
     BAM -> DeepVariant/HaplotypeCaller/VarScan, FASTQ -> BWA/BWA2 -> DeepVariant/HaplotypeCaller,
     FASTQ -> fastp -> BWA -> HaplotypeCaller, FASTQ -> BWA -> MDUP (Picard/Spark) and
     FASTQ -> BWA -> BQSR (with and without bed), the 3x3 FASTQ 10p1mb -> BWA/BWA2/Bowtie2 ->
-    DeepVariant/HaplotypeCaller/VarScan, and COSAP's default chain
-    FASTQ 10p1mb -> BWA -> MDUP -> BQSR -> HaplotypeCaller in one run.
+    DeepVariant/HaplotypeCaller/VarScan, COSAP's default chain
+    FASTQ 10p1mb -> BWA -> MDUP -> BQSR -> HaplotypeCaller, and mosdepth/qualimap QC
+    (with and without bed) on the BAM and the BWA output, in one run.
     """
     bam = BamReader(str(BAM), name=f"{SAMPLE}_bam")
     reads = [
@@ -97,6 +99,10 @@ def results(tmp_path_factory):
         .add(VariantCaller(library="haplotypecaller", germline=dup_bowtie2))
         .add(VariantCaller(library="varscan_germline", germline=dup_bowtie2))
         .add(VariantCaller(library="haplotypecaller", germline=chain))
+        .add(QualityController(library="mosdepth", input_step=bam))
+        .add(QualityController(library="mosdepth", input_step=bam, bed_file=str(BED), name="mosdepth_bed"))
+        .add(QualityController(library="qualimap", input_step=dup_bwa))
+        .add(QualityController(library="qualimap", input_step=bam, bed_file=str(BED), name="qualimap_bed"))
     )
     workdir = tmp_path_factory.mktemp("work")
     params = pipeline.build(workdir=str(workdir), cpus=8, memory="12 GB")
@@ -252,3 +258,43 @@ def test_matrix_3x3(results):
     }
     assert overlap["bwa2_varscan_germline_vs_bwa_varscan_germline"]["jaccard_similarity"] == 1.0
     assert count_records(results / "vcf" / "varscan_germline" / f"{SAMPLE}_10p1mb_bwa_varscan_germline.vcf.gz") == 205
+
+
+def mosdepth_summary(path):
+    rows = [line.split("\t") for line in path.read_text().splitlines()]
+    return {row[0]: dict(zip(rows[0], row)) for row in rows[1:]}
+
+
+def qualimap_value(path, key):
+    line = next(line for line in path.read_text().splitlines() if line.strip().startswith(f"{key} = "))
+    return line.split(" = ")[1].split()[0].replace(",", "")
+
+
+def test_mosdepth(results):
+    qc = results / "bamqc" / "mosdepth"
+
+    # The BAM covers 100 kb of chr20, so the mean over the whole chromosome is low
+    summary = mosdepth_summary(qc / f"{SAMPLE}_bam.mosdepth.summary.txt")
+    assert summary["total"]["bases"] == "5185835"
+    assert summary["total"]["mean"] == "0.08"
+    # With the bed it also reports the regions
+    summary = mosdepth_summary(qc / "mosdepth_bed.mosdepth.summary.txt")
+    assert summary["total_region"]["mean"] == "49.38"
+    assert (qc / "mosdepth_bed.regions.bed.gz").exists()
+
+
+def test_qualimap(results):
+    qc = results / "bamqc" / "qualimap"
+
+    # Same counts as samtools on our BWA output: qualimap's reads are the primary ones
+    report = qc / f"{SAMPLE}_10p1mb_bwa" / "genome_results.txt"
+    assert (qc / f"{SAMPLE}_10p1mb_bwa" / "qualimapReport.html").exists()
+    bam = results / "bam" / "bwa" / f"{SAMPLE}_10p1mb_bwa.bam"
+    assert count_reads(bam) == 51701
+    assert int(qualimap_value(report, "number of reads")) == 51701 - count_reads(bam, flag="2048") == 51678
+    assert qualimap_value(report, "number of supplementary alignments") == "23"
+    # With the bed, the reads inside the regions
+    report = qc / "qualimap_bed" / "genome_results.txt"
+    assert qualimap_value(report, "number of reads") == "52035"
+    assert qualimap_value(report, "regions size") == "8999"
+    assert qualimap_value(report, "mean coverageData") == "49.5101X"

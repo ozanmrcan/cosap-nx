@@ -4,7 +4,7 @@
  */
 
 def EXTENSIONS = [
-    trim: 'fastq', mapping: 'bam', mdup: 'bam', calibrate: 'bam',
+    trim: 'fastq', mapping: 'bam', mdup: 'bam', calibrate: 'bam', quality_control: 'txt',
     variant_calling: 'vcf', msi: 'txt', genefusion: 'json'
 ]
 
