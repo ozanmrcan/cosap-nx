@@ -7,7 +7,7 @@
  * names the step(s) it reads from as "stage/name". Stages run in a fixed order,
  * each stage can hold any number of steps.
  *
- * Tools with a real process: fastp, bwa, bwa2, bowtie2, markduplicates, bqsr, mosdepth, qualimap, deepvariant, haplotypecaller, varscan_germline, mutect2, varscan, somaticsniper, strelka, vardict, muse, octopus.
+ * Tools with a real process: fastp, bwa, bwa2, bowtie2, markduplicates, bqsr, mosdepth, qualimap, deepvariant, haplotypecaller, varscan_germline, mutect2, varscan, somaticsniper, strelka, vardict, muse, octopus, msisensor.
  * Everything else uses the placeholder STEP process and only runs with -stub-run.
  */
 
@@ -33,6 +33,7 @@ include { STRELKA         } from './modules/strelka'
 include { VARDICT         } from './modules/vardict'
 include { MUSE            } from './modules/muse'
 include { OCTOPUS         } from './modules/octopus'
+include { MSISENSORPRO    } from './modules/msisensorpro'
 
 include { STEP as TRIM_STUB     } from './modules/step'
 include { STEP as MAPPING_STUB  } from './modules/step'
@@ -40,7 +41,7 @@ include { STEP as MDUP_STUB     } from './modules/step'
 include { STEP as CALIBRATE_STUB } from './modules/step'
 include { STEP as QC_STUB       } from './modules/step'
 include { STEP as CALLING_STUB  } from './modules/step'
-include { STEP as MSI           } from './modules/step'
+include { STEP as MSI_STUB      } from './modules/step'
 include { STEP as GENEFUSION    } from './modules/step'
 
 // Inputs of a step by role: [input: 'trim/normal'] or [normal: '...', tumor: '...']
@@ -127,7 +128,10 @@ workflow {
     // Tools with a real process, per stage
     def TOOLS = [trim: ['fastp'], mapping: ['bwa', 'bwa2', 'bowtie', 'bowtie2'], mdup: ['markduplicates'], calibrate: ['bqsr'],
                  quality_control: ['mosdepth', 'qualimap'],
-                 variant_calling: ['deepvariant', 'haplotypecaller', 'varscan_germline', 'mutect', 'mutect2', 'varscan', 'varscan2', 'somaticsniper', 'strelka', 'vardict', 'vardictjava', 'muse', 'octopus']]
+                 variant_calling: ['deepvariant', 'haplotypecaller', 'varscan_germline', 'mutect', 'mutect2', 'varscan', 'varscan2', 'somaticsniper', 'strelka', 'vardict', 'vardictjava', 'muse', 'octopus'],
+                 msi: ['msisensor']]
+    // Stages that write reports only: nothing can read them
+    def TERMINAL = [quality_control: 'a QC step', msi: 'an MSI step']
     // Callers that call only in bed_file's regions; the others would ignore it, so it's an error for them
     def BED_CALLERS = ['mutect', 'mutect2', 'varscan', 'varscan2', 'vardict', 'vardictjava']
 
@@ -139,11 +143,12 @@ workflow {
         stageSteps(stage).each { name, spec ->
             stepInputs(spec).each { role, ref ->
                 if (!(ref in known)) error "${stage}/${name}: ${role} '${ref}' is not a step in this pipeline"
-                // QC writes reports only, and reads BAMs only
-                if (ref.startsWith('quality_control/')) error "${stage}/${name}: ${role} '${ref}' is a QC step, nothing can read its output"
+                // QC and MSI write reports only, and read BAMs only
+                def terminal = TERMINAL.find { ref.startsWith("${it.key}/") }
+                if (terminal) error "${stage}/${name}: ${role} '${ref}' is ${terminal.value}, nothing can read its output"
                 def fastq = ref.startsWith('trim/') || (ref.startsWith('inputs/') && params.inputs[ref - 'inputs/'].type == 'fastq')
-                if (stage == 'quality_control' && (fastq || ref.startsWith('variant_calling/'))) {
-                    error "${stage}/${name}: ${role} '${ref}' is not a BAM, QC needs a mapping, mdup or calibrate step or a BAM input"
+                if (stage in TERMINAL && (fastq || ref.startsWith('variant_calling/'))) {
+                    error "${stage}/${name}: ${role} '${ref}' is not a BAM, ${stage == 'msi' ? 'MSI' : 'QC'} needs a mapping, mdup or calibrate step or a BAM input"
                 }
             }
             if (!workflow.stubRun && !(spec.library in (TOOLS[stage] ?: []))) {
@@ -173,6 +178,12 @@ workflow {
             if (spec.library == 'octopus' && !(spec.normal && spec.tumor)) {
                 error "${stage}/${name}: Octopus needs a normal (germline) and a tumor"
             }
+            if (spec.library == 'msisensor' && !(spec.normal && spec.tumor)) {
+                error "${stage}/${name}: MSIsensor-pro needs a normal and a tumor"
+            }
+            if (spec.library == 'msisensor' && !params.references.microsatellites) {
+                error "${stage}/${name}: MSIsensor-pro needs a microsatellite list, add references.microsatellites"
+            }
             if (stage == 'variant_calling' && spec.bed_file && spec.library in TOOLS[stage] && !(spec.library in BED_CALLERS)) {
                 error "${stage}/${name}: ${spec.library} does not support bed_file, only ${BED_CALLERS.join(', ')} do"
             }
@@ -199,6 +210,11 @@ workflow {
     // dbSNP for MuSE with its .tbi
     def dbsnp = Channel.value(
         params.references.dbsnp ? [file(params.references.dbsnp, checkIfExists: !workflow.stubRun)] + files("${params.references.dbsnp}.tbi") : []
+    )
+
+    // Microsatellite list for MSIsensor-pro
+    def microsatellites = Channel.value(
+        params.references.microsatellites ? file(params.references.microsatellites, checkIfExists: !workflow.stubRun) : []
     )
 
     def done = Channel.fromList(
@@ -301,6 +317,13 @@ workflow {
             file("${params.outdir}/variants.json").text = JsonOutput.prettyPrint(JsonOutput.toJson(list))
         }
 
-    MSI(link('msi', done))
+    // MSI reports are terminal too
+    def msi = link('msi', done).branch { meta, files ->
+        msisensor: meta.library == 'msisensor'
+        other    : true
+    }
+    MSISENSORPRO(msi.msisensor, microsatellites)
+    MSI_STUB(msi.other)
+
     GENEFUSION(link('genefusion', done))
 }

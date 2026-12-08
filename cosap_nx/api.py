@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Dict, List, Optional, Union
 
 # Fixed stage order, same as the workflow
-STAGES = ["trim", "mapping", "mdup", "calibrate", "quality_control", "variant_calling"]
+STAGES = ["trim", "mapping", "mdup", "calibrate", "quality_control", "variant_calling", "msi"]
 
 
 @dataclass
@@ -297,7 +297,40 @@ class VariantCaller:
         return config
 
 
-Step = Union[Trimmer, Mapper, MDUP, Recalibrator, QualityController, VariantCaller]
+@dataclass
+class MSICaller:
+    """
+    Microsatellite instability: "msisensor" (MSIsensor-pro, COSAP's name for it).
+    normal and tumor are BAM-producing steps or BamReaders, both are needed.
+    Needs the microsatellite list on the Pipeline. Nothing reads its output.
+    Default name is "<normal>_<tumor>_<library>", as in COSAP.
+    """
+
+    library: str
+    normal: Union[Mapper, MDUP, Recalibrator, BamReader]
+    tumor: Union[Mapper, MDUP, Recalibrator, BamReader]
+    name: Optional[str] = None
+
+    STAGE: ClassVar[str] = "msi"
+
+    def __post_init__(self):
+        self.library = self.library.lower()
+
+        for step in (self.normal, self.tumor):
+            if not isinstance(step, (Mapper, MDUP, Recalibrator, BamReader)):
+                raise TypeError("MSICaller needs BAMs: a Mapper, MDUP, Recalibrator or BamReader as normal and tumor")
+
+        if self.name is None:
+            self.name = f"{self.normal.name}_{self.tumor.name}_{self.library}"
+
+    def _inputs(self) -> Dict[str, Any]:
+        return {"normal": self.normal, "tumor": self.tumor}
+
+    def _config(self) -> Dict[str, Any]:
+        return {"library": self.library}
+
+
+Step = Union[Trimmer, Mapper, MDUP, Recalibrator, QualityController, VariantCaller, MSICaller]
 
 
 @dataclass
@@ -315,11 +348,14 @@ class Pipeline:
     Steps that feed an added step are included automatically.
     known_sites are the VCFs for BQSR (e.g. dbSNP, Mills, 1000G), each with a .tbi or .idx.
     dbsnp is the bgzipped dbSNP VCF (with a .tbi) for MuSE, like COSAP's LibraryPaths.DBSNP.
+    microsatellites is the site list for MSIsensor-pro (from msisensor-pro scan on the reference),
+    like COSAP's LibraryPaths.MSISENSOR_MICROSATELLITES.
     """
 
     ref_fasta: Optional[str] = None
     known_sites: List[str] = field(default_factory=list)
     dbsnp: Optional[str] = None
+    microsatellites: Optional[str] = None
     steps: List[Step] = field(default_factory=list)
 
     def add(self, step: Step) -> "Pipeline":
@@ -338,6 +374,10 @@ class Pipeline:
 
     def set_dbsnp(self, dbsnp: str) -> "Pipeline":
         self.dbsnp = dbsnp
+        return self
+
+    def set_microsatellites(self, microsatellites: str) -> "Pipeline":
+        self.microsatellites = microsatellites
         return self
 
     def build(self, workdir: str, cpus: int = 4, memory: str = "8 GB") -> str:
@@ -373,6 +413,10 @@ class Pipeline:
             if not os.path.isfile(dbsnp + ".tbi"):
                 raise FileNotFoundError(f"dbSNP index not found. Expected: {dbsnp}.tbi")
 
+        microsatellites = os.path.abspath(os.path.normpath(self.microsatellites)) if self.microsatellites else None
+        if microsatellites and not os.path.isfile(microsatellites):
+            raise FileNotFoundError(f"Microsatellite list not found: {microsatellites}")
+
         workdir = os.path.abspath(workdir)
         outdir = os.path.join(workdir, "results")
 
@@ -392,6 +436,8 @@ class Pipeline:
             references["known_sites"] = known_sites
         if dbsnp:
             references["dbsnp"] = dbsnp
+        if microsatellites:
+            references["microsatellites"] = microsatellites
 
         config = {
             "version": version("cosap-nx"),

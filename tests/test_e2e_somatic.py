@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from cosap_nx import BamReader, Pipeline, PipelineRunner, VariantCaller
+from cosap_nx import BamReader, MSICaller, Pipeline, PipelineRunner, VariantCaller
 
-# One full Nextflow run of Mutect2, VarScan somatic, SomaticSniper, Strelka, VarDict and MuSE on a real tumor/normal pair. Run with: pytest -m slow
+# One full Nextflow run of Mutect2, VarScan somatic, SomaticSniper, Strelka, VarDict, MuSE and MSIsensor-pro on a real tumor/normal pair. Run with: pytest -m slow
 #
 # SEQC2 somatic reference (Fang et al. 2021): HCC1395 breast cancer cell line (tumor) and
 # HCC1395BL (normal, same patient), WGS from Fudan (WGS_FD_T_1 / WGS_FD_N_1), cut to
@@ -23,6 +23,8 @@ TRUTH_VCF = INPUTS / "benchmark" / "seqc2" / "seqc2_somatic_truth_v1.2.1.chr17_7
 HC_BED = INPUTS / "benchmark" / "seqc2" / "High-Confidence_Regions_v1.2.chr17_79_81mb.bed"
 # GATK bundle's hg38 dbSNP 138 (COSAP's) in chr17:79-81 Mb, for MuSE
 DBSNP = INPUTS / "refs" / "known_sites" / "Homo_sapiens_assembly38.dbsnp138.chr17_79_81mb.vcf.gz"
+# msisensor-pro scan of the chr17 reference, for MSIsensor-pro
+MICROSATELLITES = INPUTS / "refs" / "msisensor" / "Homo_sapiens_assembly38.chr17.list"
 
 pytestmark = [
     pytest.mark.slow,
@@ -34,12 +36,12 @@ pytestmark = [
 
 @pytest.fixture(scope="module")
 def results(tmp_path_factory):
-    """Mutect2 tumor + normal, tumor-only, and tumor + normal with a bed file; VarScan with and without the bed; SomaticSniper; Strelka; VarDict; MuSE."""
+    """Mutect2 tumor + normal, tumor-only, and tumor + normal with a bed file; VarScan with and without the bed; SomaticSniper; Strelka; VarDict; MuSE; MSIsensor-pro."""
     normal = BamReader(str(NORMAL), name="seqc2_normal")
     tumor = BamReader(str(TUMOR), name="seqc2_tumor")
 
     pipeline = (
-        Pipeline(ref_fasta=str(REF), dbsnp=str(DBSNP))
+        Pipeline(ref_fasta=str(REF), dbsnp=str(DBSNP), microsatellites=str(MICROSATELLITES))
         .add(VariantCaller(library="mutect2", germline=normal, tumor=tumor))
         .add(VariantCaller(library="mutect2", tumor=tumor))
         .add(VariantCaller(library="mutect2", germline=normal, tumor=tumor, bed_file=str(HC_BED), name="paired_bed"))
@@ -49,6 +51,7 @@ def results(tmp_path_factory):
         .add(VariantCaller(library="strelka", germline=normal, tumor=tumor))
         .add(VariantCaller(library="vardict", germline=normal, tumor=tumor, bed_file=str(HC_BED)))
         .add(VariantCaller(library="muse", germline=normal, tumor=tumor))
+        .add(MSICaller(library="msisensor", normal=normal, tumor=tumor))
     )
     workdir = tmp_path_factory.mktemp("work")
     params = pipeline.build(workdir=str(workdir), cpus=8, memory="12 GB")
@@ -189,6 +192,20 @@ def test_muse_paired(results, tmp_path):
     assert count_records(vcf) == 112
     assert count_records(vcf, pass_only=True) == 98
     assert score(vcf, tmp_path) == (96, 0, 11)
+
+
+def test_msisensor(results):
+    # No MSI truth for HCC1395, only a sanity check: it is microsatellite-stable, so a low score.
+    # 1754 listed sites in chr17:79-81 Mb, 1352 with enough coverage in both BAMs.
+    out = results / "msi" / "msisensor"
+    name = "msi_seqc2_normal_seqc2_tumor_msisensor.txt"
+
+    assert all((out / f"{name}{suffix}").exists() for suffix in ["", "_all", "_dis", "_unstable"])
+    header, row = (out / name).read_text().splitlines()
+    assert header.split() == ["Total_Number_of_Sites", "Number_of_Unstable_Sites", "%"]
+    sites, unstable, percent = row.split()
+    assert (int(sites), int(unstable), float(percent)) == (1352, 49, 3.62)
+    assert float(percent) < 10
 
 
 def test_variants_json(results):

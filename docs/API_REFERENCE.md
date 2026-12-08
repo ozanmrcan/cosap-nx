@@ -5,7 +5,7 @@ Everything is imported from `cosap_nx`:
 ```python
 from cosap_nx import (
     FastqReader, BamReader,
-    Trimmer, Mapper, MDUP, Recalibrator, QualityController, VariantCaller,
+    Trimmer, Mapper, MDUP, Recalibrator, QualityController, VariantCaller, MSICaller,
     Pipeline, PipelineRunner, VariantComparator,
 )
 ```
@@ -135,15 +135,29 @@ At least one of `germline` and `tumor` is required. Default name: the input name
 
 ---
 
+### MSICaller
+
+```python
+MSICaller(library: str, normal: Union[Mapper, MDUP, Recalibrator, BamReader], tumor: Union[Mapper, MDUP, Recalibrator, BamReader], name: str = None)
+```
+
+Microsatellite instability. `"msisensor"` (COSAP's name) runs COSAP's `msisensor-pro msi -d <list> -n normal -t tumor` with the pipeline's `microsatellites`. Both `normal` and `tumor` are required. It writes `results/msi/msisensor/msi_<name>.txt`, the summary (sites with enough coverage, unstable sites, and their percentage, the MSI score), and msisensor-pro's `_all` (every site), `_dis` (read length distributions) and `_unstable` files next to it.
+
+Default name: `<normal>_<tumor>_<library>`, as in COSAP. Nothing reads its output.
+
+---
+
 ## Pipeline
 
 ```python
-Pipeline(ref_fasta: str = None, known_sites: List[str] = [], dbsnp: str = None)
+Pipeline(ref_fasta: str = None, known_sites: List[str] = [], dbsnp: str = None, microsatellites: str = None)
 ```
 
 `known_sites` are the VCFs BQSR uses (e.g. dbSNP, Mills, 1000G), each with a `.tbi` or `.idx`. Only needed with a `Recalibrator`.
 
 `dbsnp` is a bgzipped dbSNP VCF with a `.tbi` (COSAP's `LibraryPaths.DBSNP`). Only needed with MuSE.
+
+`microsatellites` is the microsatellite list of the reference, from `msisensor-pro scan -d <ref> -o <list>` (COSAP's `LibraryPaths.MSISENSOR_MICROSATELLITES`). Only needed with an `MSICaller`.
 
 ### `add(step) -> Pipeline`
 
@@ -161,9 +175,13 @@ Sets the known sites VCFs for BQSR.
 
 Sets the dbSNP VCF for MuSE.
 
+### `set_microsatellites(microsatellites) -> Pipeline`
+
+Sets the microsatellite list for MSIsensor-pro.
+
 ### `build(workdir: str, cpus: int = 4, memory: str = "8 GB") -> str`
 
-Checks the inputs, `<ref>`, `<ref>.fai` and the known sites (required if there is a `Recalibrator`) and dbSNP if set, then writes `<workdir>/params.json` and returns its path. `cpus` and `memory` are used for every step. Nextflow's local executor refuses tasks that ask for more than the machine has.
+Checks the inputs, `<ref>`, `<ref>.fai` and the known sites (required if there is a `Recalibrator`) and dbSNP and the microsatellite list if set, then writes `<workdir>/params.json` and returns its path. `cpus` and `memory` are used for every step. Nextflow's local executor refuses tasks that ask for more than the machine has.
 
 ```python
 pipeline = Pipeline(ref_fasta="ref.fasta")
@@ -255,7 +273,7 @@ What `build()` writes and `nf/main.nf` reads:
 }
 ```
 
-Each stage (`trim`, `mapping`, `mdup`, `calibrate`, `quality_control`, `variant_calling`) maps step names to their settings. Steps refer to their inputs as `"stage/name"`. A step can also have its own `cpus` and `memory`, which override `defaults`.
+Each stage (`trim`, `mapping`, `mdup`, `calibrate`, `quality_control`, `variant_calling`, `msi`) maps step names to their settings. Steps refer to their inputs as `"stage/name"`. A step can also have its own `cpus` and `memory`, which override `defaults`.
 
 ---
 

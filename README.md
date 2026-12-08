@@ -69,6 +69,7 @@ More in [examples/](examples/) and the [user guide](docs/USER_GUIDE.md).
 | `Recalibrator(input_step, bed_file=None)` | calibrate | GATK BQSR |
 | `QualityController(library, input_step, bed_file=None)` | quality_control | `mosdepth`, `qualimap` |
 | `VariantCaller(library, germline, tumor, params, gvcf, bed_file)` | variant_calling | `deepvariant`, `haplotypecaller`, `varscan_germline`, `mutect2`, `varscan`, `somaticsniper`, `strelka`, `vardict`, `muse`, `octopus` |
+| `MSICaller(library, normal, tumor)` | msi | `msisensor` (MSIsensor-pro) |
 
 Any other step or tool can already be put in a pipeline and tested with `-stub-run`, which runs placeholders instead of tools. A normal run stops and tells you which tool isn't supported yet.
 
@@ -105,6 +106,7 @@ workdir/
     bamqc/mosdepth/<step>.mosdepth.summary.txt   # and the coverage distributions
     bamqc/qualimap/<step>/                       # qualimapReport.html, genome_results.txt
     vcf/<caller>/<step>.vcf.gz(.tbi)      # .g.vcf.gz with gvcf=True
+    msi/msisensor/msi_<step>.txt          # MSI score, and msisensor-pro's _all, _dis, _unstable
     variants.json
     comparison/<sample>/                  # with compare=True
     logs/trace.txt, report.html, timeline.html
@@ -132,6 +134,7 @@ nextflow run nf/main.nf -params-file workdir/params.json -stub-run
 - `haplotypecaller`, `mutect2`: a sequence dictionary (`<ref>.dict` or `<base>.dict`).
 - `Recalibrator`: known sites VCFs (e.g. dbSNP, Mills, 1000G) with a `.tbi` or `.idx`, given as `Pipeline(known_sites=[...])`.
 - `muse`: a bgzipped dbSNP VCF with a `.tbi`, given as `Pipeline(dbsnp=...)`.
+- `msisensor`: a microsatellite list of the reference (`msisensor-pro scan -d <ref> -o <list>`), given as `Pipeline(microsatellites=...)`.
 - BAM inputs need a `.bai`.
 
 ## Tests
@@ -140,7 +143,7 @@ nextflow run nf/main.nf -params-file workdir/params.json -stub-run
 pip install -e ".[dev]"
 pytest              # API and comparator, about a second
 pytest -m stub      # workflow wiring with -stub-run, about 20 s
-pytest -m slow      # one real chr20 run and one Mutect2 + VarScan + SomaticSniper + Strelka + VarDict + MuSE run and one Octopus run on a tumor/normal pair, about 50 min, needs Docker and ../data
+pytest -m slow      # one real chr20 run and one Mutect2 + VarScan + SomaticSniper + Strelka + VarDict + MuSE + MSIsensor-pro run and one Octopus run on a tumor/normal pair, about 50 min, needs Docker and ../data
 ```
 
 ## Project structure

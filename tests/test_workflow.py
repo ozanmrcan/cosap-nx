@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from cosap_nx import MDUP, FastqReader, Mapper, Pipeline, QualityController, Recalibrator, Trimmer, VariantCaller
+from cosap_nx import MDUP, FastqReader, Mapper, MSICaller, Pipeline, QualityController, Recalibrator, Trimmer, VariantCaller
 
 # Runs nf/main.nf with -stub-run: no tools or containers, only checks that
 # every step runs and gets the right inputs. Run with: pytest -m stub
@@ -18,14 +18,17 @@ pytestmark = [
 ]
 
 
-def stub_run(pipeline, tmp_path, dbsnp=True):
+def stub_run(pipeline, tmp_path, dbsnp=True, microsatellites=True):
     (tmp_path / "ref.fasta").touch()
     (tmp_path / "ref.fasta.fai").touch()
     (tmp_path / "sites.vcf.gz").touch()
     (tmp_path / "sites.vcf.gz.tbi").touch()
+    (tmp_path / "microsatellites.list").touch()
     pipeline.set_reference(str(tmp_path / "ref.fasta")).set_known_sites([str(tmp_path / "sites.vcf.gz")])
     if dbsnp:
         pipeline.set_dbsnp(str(tmp_path / "sites.vcf.gz"))
+    if microsatellites:
+        pipeline.set_microsatellites(str(tmp_path / "microsatellites.list"))
     params = pipeline.build(workdir=str(tmp_path / "work"), cpus=1, memory="1 GB")
     cmd = ["nextflow", "run", str(MAIN_NF), "-params-file", params, "-stub-run"]
     subprocess.run(cmd, cwd=tmp_path / "work", check=True, capture_output=True)
@@ -89,6 +92,7 @@ def test_somatic_preprocessing_chain(tmp_path):
         .add(QualityController(library="mosdepth", input_step=normal, bed_file=str(tmp_path / "regions.bed")))
         .add(QualityController(library="qualimap", input_step=tumor))
         .add(QualityController(library="bamstats", input_step=tumor, name="tumor_bamstats"))
+        .add(MSICaller(library="msisensor", normal=normal, tumor=tumor))
     )
     results = stub_run(pipeline, tmp_path)
 
@@ -101,6 +105,11 @@ def test_somatic_preprocessing_chain(tmp_path):
     assert (results / "quality_control" / "tumor_bamstats.txt").read_text().strip() == (
         "bamstats on: calibrated_tumor_bwa.bam calibrated_tumor_bwa.bam.bai"
     )
+    # MSI summary plus msisensor-pro's other files, named like COSAP's msi_<name>.txt
+    name = "msi_normal_bwa_tumor_bwa_msisensor.txt"
+    assert {p.name for p in (results / "msi" / "msisensor").iterdir()} == {
+        name, f"{name}_all", f"{name}_dis", f"{name}_unstable"
+    }
     # mutect and mutect2 are the same tool, paired and tumor-only
     names = ["normal_bwa_tumor_bwa_mutect", "tumor_bwa_mutect2"]
     prefixes = ["", "unfiltered_", "snp_", "indel_", "other_variants_"]
@@ -161,24 +170,31 @@ def test_needs_normal(tmp_path, library, tool):
     assert not (tmp_path / "work" / "results" / "bam").exists()
 
 
-@pytest.mark.parametrize("stage, step, ref, message", [
-    ("quality_control", "sample", "inputs/sample", "'inputs/sample' is not a BAM"),
-    ("variant_calling", "sample_bwa_deepvariant", "quality_control/sample_bwa", "is a QC step, nothing can read its output"),
+@pytest.mark.parametrize("stage, step, role, ref, message", [
+    ("quality_control", "sample", "input", "inputs/sample", "'inputs/sample' is not a BAM"),
+    ("variant_calling", "sample_bwa_deepvariant", "normal", "quality_control/sample_bwa", "is a QC step, nothing can read its output"),
+    ("msi", "sample_bwa_tumor_bwa_msisensor", "tumor", "inputs/sample", "'inputs/sample' is not a BAM, MSI needs"),
+    ("variant_calling", "sample_bwa_deepvariant", "normal", "msi/sample_bwa_tumor_bwa_msisensor", "is an MSI step, nothing can read"),
+    ("msi", "sample_bwa_tumor_bwa_msisensor", "normal", None, "MSIsensor-pro needs a normal and a tumor"),
 ])
-def test_qc_graph_checks(tmp_path, stage, step, ref, message):
+def test_report_graph_checks(tmp_path, stage, step, role, ref, message):
     # The API can't build these, a hand-written params.json can
     sample = Mapper(library="bwa", input_step=reads(tmp_path, "sample"), params={"read_groups": {"SM": "sample"}})
+    tumor = Mapper(library="bwa", input_step=reads(tmp_path, "tumor"), params={"read_groups": {"SM": "tumor"}})
     pipeline = (
         Pipeline()
         .add(QualityController(library="mosdepth", input_step=sample))
         .add(VariantCaller(library="deepvariant", germline=sample))
         .add(QualityController(library="qualimap", input_step=sample, name="sample"))
+        .add(MSICaller(library="msisensor", normal=sample, tumor=tumor))
     )
     (tmp_path / "ref.fasta").touch()
     (tmp_path / "ref.fasta.fai").touch()
-    params = Path(pipeline.set_reference(str(tmp_path / "ref.fasta")).build(workdir=str(tmp_path / "work")))
+    (tmp_path / "microsatellites.list").touch()
+    pipeline.set_reference(str(tmp_path / "ref.fasta")).set_microsatellites(str(tmp_path / "microsatellites.list"))
+    params = Path(pipeline.build(workdir=str(tmp_path / "work")))
     config = json.loads(params.read_text())
-    config[stage][step]["normal" if stage == "variant_calling" else "input"] = ref
+    config[stage][step][role] = ref
     params.write_text(json.dumps(config))
 
     cmd = ["nextflow", "run", str(MAIN_NF), "-params-file", str(params), "-stub-run"]
@@ -221,4 +237,16 @@ def test_muse_needs_dbsnp(tmp_path):
     with pytest.raises(subprocess.CalledProcessError) as error:
         stub_run(pipeline, tmp_path, dbsnp=False)
     assert "MuSE needs dbSNP" in error.value.stdout.decode()
+    assert not (tmp_path / "work" / "results" / "bam").exists()
+
+
+def test_msisensor_needs_microsatellites(tmp_path):
+    # Like dbSNP for MuSE, the microsatellite list is set on the pipeline
+    normal = Mapper(library="bwa", input_step=reads(tmp_path, "normal"), params={"read_groups": {"SM": "normal"}})
+    tumor = Mapper(library="bwa", input_step=reads(tmp_path, "tumor"), params={"read_groups": {"SM": "tumor"}})
+    pipeline = Pipeline().add(MSICaller(library="msisensor", normal=normal, tumor=tumor))
+
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        stub_run(pipeline, tmp_path, microsatellites=False)
+    assert "MSIsensor-pro needs a microsatellite list" in error.value.stdout.decode()
     assert not (tmp_path / "work" / "results" / "bam").exists()

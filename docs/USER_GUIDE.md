@@ -12,7 +12,7 @@ your script  →  params.json  →  nextflow run nf/main.nf  →  tools in conta
 
 1. In Python you create steps. Each step points at the step(s) it reads from, like in COSAP.
 2. `Pipeline.build()` follows those links back to the inputs and writes `params.json`, which lists every step by stage.
-3. `PipelineRunner.run_pipeline()` runs Nextflow on that file. Stages run in a fixed order (trim → mapping → mdup → calibrate → quality_control → variant_calling), and each stage can hold any number of steps.
+3. `PipelineRunner.run_pipeline()` runs Nextflow on that file. Stages run in a fixed order (trim → mapping → mdup → calibrate → quality_control → variant_calling → msi), and each stage can hold any number of steps.
 
 Python doesn't know which tools exist. The workflow checks that before running anything and stops with a clear error if a tool isn't supported yet.
 
@@ -156,6 +156,19 @@ pipeline.add(QualityController(library="qualimap", input_step=mapped, name="samp
 
 As in COSAP, a QC step takes its input's name, so the second one on the same BAM needs a `name`. With `bed_file`, mosdepth also reports coverage per region and qualimap the reads inside the regions. The reports go to `results/bamqc/<tool>/`; no other step can read them.
 
+### Microsatellite instability
+
+`MSICaller` runs MSIsensor-pro on a tumor/normal pair. It needs the reference's microsatellite list, made once with `msisensor-pro scan -d ref.fasta -o ref.list`:
+
+```python
+from cosap_nx import MSICaller
+
+pipeline = Pipeline(ref_fasta="/refs/ref.fasta", microsatellites="/refs/ref.list")
+pipeline.add(MSICaller(library="msisensor", normal=BamReader("normal.bam"), tumor=BamReader("tumor.bam")))
+```
+
+`results/msi/msisensor/msi_<step>.txt` has the number of sites with enough coverage, how many are unstable, and their percentage (the MSI score). As with QC, no other step can read it.
+
 ---
 
 ## Comparing results
@@ -208,6 +221,7 @@ analysis/
     bam/calibrate/           with the recalibration table
     bamqc/mosdepth/          coverage summary and distribution
     bamqc/qualimap/<step>/   qualimap HTML report and genome_results.txt
+    msi/msisensor/           MSI score, with the per-site files
     vcf/<caller>/
     variants.json            every VCF with mapper, caller and sample
     comparison/<sample>/     with compare=True

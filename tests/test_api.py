@@ -2,7 +2,8 @@ import json
 
 import pytest
 
-from cosap_nx import MDUP, BamReader, FastqReader, Mapper, Pipeline, QualityController, Recalibrator, Trimmer, VariantCaller
+from cosap_nx import (MDUP, BamReader, FastqReader, Mapper, MSICaller, Pipeline, QualityController, Recalibrator, Trimmer,
+                      VariantCaller)
 
 # build() only checks that input files exist, so empty placeholder files are enough.
 
@@ -10,7 +11,7 @@ from cosap_nx import MDUP, BamReader, FastqReader, Mapper, Pipeline, QualityCont
 @pytest.fixture
 def files(tmp_path):
     names = ["ref.fasta", "ref.fasta.fai", "sample.bam", "sample.bam.bai", "sample_R1.fastq.gz", "sample_R2.fastq.gz",
-             "dbsnp.vcf.gz", "dbsnp.vcf.gz.tbi", "regions.bed"]
+             "dbsnp.vcf.gz", "dbsnp.vcf.gz.tbi", "regions.bed", "sites.list"]
     for name in names:
         (tmp_path / name).touch()
     return {name: str(tmp_path / name) for name in names}
@@ -145,6 +146,32 @@ def test_quality_controller(files, tmp_path):
 def test_quality_controller_needs_bam(files):
     with pytest.raises(TypeError, match="needs a BAM"):
         QualityController(library="mosdepth", input_step=fastqs(files))
+
+
+def test_msi_caller(files, tmp_path):
+    # Default name as in COSAP; the microsatellite list is Pipeline-level like dbsnp, main.nf checks it's there
+    normal = BamReader(files["sample.bam"], name="normal")
+    tumor = MDUP(input_step=BamReader(files["sample.bam"], name="tumor"))
+    msi = MSICaller(library="MSIsensor", normal=normal, tumor=tumor)
+    path = (Pipeline(ref_fasta=files["ref.fasta"]).set_microsatellites(files["sites.list"]).add(msi)
+            .build(workdir=str(tmp_path / "work")))
+    config = json.load(open(path))
+
+    assert config["msi"] == {"normal_tumor_msisensor": {"normal": "inputs/normal", "tumor": "mdup/tumor", "library": "msisensor"}}
+    assert config["references"] == {"fasta": files["ref.fasta"], "microsatellites": files["sites.list"]}
+    assert "variant_calling" not in config
+
+
+def test_msi_caller_needs_bams(files):
+    with pytest.raises(TypeError, match="needs BAMs"):
+        MSICaller(library="msisensor", normal=fastqs(files), tumor=BamReader(files["sample.bam"]))
+
+
+def test_missing_microsatellites(files, tmp_path):
+    msi = MSICaller(library="msisensor", normal=BamReader(files["sample.bam"], name="normal"),
+                    tumor=BamReader(files["sample.bam"], name="tumor"))
+    with pytest.raises(FileNotFoundError, match="Microsatellite list"):
+        Pipeline(ref_fasta=files["ref.fasta"], microsatellites="missing.list").add(msi).build(workdir=str(tmp_path / "work"))
 
 
 def test_recalibrator_needs_known_sites(files, tmp_path):
