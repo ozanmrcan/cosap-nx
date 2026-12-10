@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Dict, List, Optional, Union
 
 # Fixed stage order, same as the workflow
-STAGES = ["trim", "mapping", "mdup", "calibrate", "quality_control", "variant_calling", "msi", "cnv"]
+STAGES = ["trim", "mapping", "mdup", "calibrate", "quality_control", "variant_calling", "msi", "cnv", "genefusion"]
 
 
 @dataclass
@@ -373,7 +373,38 @@ class CNVCaller:
         return config
 
 
-Step = Union[Trimmer, Mapper, MDUP, Recalibrator, QualityController, VariantCaller, MSICaller, CNVCaller]
+@dataclass
+class GeneFusionCaller:
+    """
+    Gene fusions: "genefuse" (GeneFuse). Input is a FASTQ pair (two FastqReaders), as in
+    COSAP, which runs it on the raw reads. Needs the GeneFuse gene list on the Pipeline.
+    Nothing reads its output. Default name is the reads' name, as in COSAP.
+    """
+
+    library: str
+    input_step: List[FastqReader]
+    name: Optional[str] = None
+
+    STAGE: ClassVar[str] = "genefusion"
+
+    def __post_init__(self):
+        self.library = self.library.lower()
+
+        if not isinstance(self.input_step, list):
+            raise TypeError("GeneFusionCaller needs a FASTQ pair: a list of two FastqReaders")
+        _check_reads(self.input_step)
+
+        if self.name is None:
+            self.name = _reads_name(self.input_step)
+
+    def _inputs(self) -> Dict[str, Any]:
+        return {"input": self.input_step}
+
+    def _config(self) -> Dict[str, Any]:
+        return {"library": self.library}
+
+
+Step = Union[Trimmer, Mapper, MDUP, Recalibrator, QualityController, VariantCaller, MSICaller, CNVCaller, GeneFusionCaller]
 
 
 @dataclass
@@ -395,6 +426,8 @@ class Pipeline:
     like COSAP's LibraryPaths.MSISENSOR_MICROSATELLITES.
     cnvkit_annotation (a refFlat file) and cnvkit_access (from cnvkit.py access) are for CNVkit,
     like COSAP's LibraryPaths.CNVKIT_ANNOTATION and CNVKIT_ACCESS.
+    genefuse_cancer_gene_list is the gene list for GeneFuse (e.g. GeneFuse's genes/cancer.hg38.csv),
+    like COSAP's LibraryPaths.GENEFUSE_CANCER_GENE_LIST.
     """
 
     ref_fasta: Optional[str] = None
@@ -403,6 +436,7 @@ class Pipeline:
     microsatellites: Optional[str] = None
     cnvkit_annotation: Optional[str] = None
     cnvkit_access: Optional[str] = None
+    genefuse_cancer_gene_list: Optional[str] = None
     steps: List[Step] = field(default_factory=list)
 
     def add(self, step: Step) -> "Pipeline":
@@ -433,6 +467,10 @@ class Pipeline:
 
     def set_cnvkit_access(self, cnvkit_access: str) -> "Pipeline":
         self.cnvkit_access = cnvkit_access
+        return self
+
+    def set_genefuse_cancer_gene_list(self, genefuse_cancer_gene_list: str) -> "Pipeline":
+        self.genefuse_cancer_gene_list = genefuse_cancer_gene_list
         return self
 
     def build(self, workdir: str, cpus: int = 4, memory: str = "8 GB") -> str:
@@ -481,6 +519,11 @@ class Pipeline:
                     raise FileNotFoundError(f"{label} not found: {path}")
                 cnvkit_refs[key] = path
 
+        gene_list = self.genefuse_cancer_gene_list
+        gene_list = os.path.abspath(os.path.normpath(gene_list)) if gene_list else None
+        if gene_list and not os.path.isfile(gene_list):
+            raise FileNotFoundError(f"GeneFuse gene list not found: {gene_list}")
+
         workdir = os.path.abspath(workdir)
         outdir = os.path.join(workdir, "results")
 
@@ -503,6 +546,8 @@ class Pipeline:
         if microsatellites:
             references["microsatellites"] = microsatellites
         references.update(cnvkit_refs)
+        if gene_list:
+            references["genefuse_cancer_gene_list"] = gene_list
 
         config = {
             "version": version("cosap-nx"),

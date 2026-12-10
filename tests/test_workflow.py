@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from cosap_nx import MDUP, CNVCaller, FastqReader, Mapper, MSICaller, Pipeline, QualityController, Recalibrator, Trimmer, VariantCaller
+from cosap_nx import (MDUP, CNVCaller, FastqReader, GeneFusionCaller, Mapper, MSICaller, Pipeline, QualityController, Recalibrator,
+                      Trimmer, VariantCaller)
 
 # Runs nf/main.nf with -stub-run: no tools or containers, only checks that
 # every step runs and gets the right inputs. Run with: pytest -m stub
@@ -18,7 +19,7 @@ pytestmark = [
 ]
 
 
-def stub_run(pipeline, tmp_path, dbsnp=True, microsatellites=True, cnvkit=True):
+def stub_run(pipeline, tmp_path, dbsnp=True, microsatellites=True, cnvkit=True, genefuse=True):
     (tmp_path / "ref.fasta").touch()
     (tmp_path / "ref.fasta.fai").touch()
     (tmp_path / "sites.vcf.gz").touch()
@@ -26,6 +27,7 @@ def stub_run(pipeline, tmp_path, dbsnp=True, microsatellites=True, cnvkit=True):
     (tmp_path / "microsatellites.list").touch()
     (tmp_path / "refFlat.txt").touch()
     (tmp_path / "access.bed").touch()
+    (tmp_path / "genes.csv").touch()
     pipeline.set_reference(str(tmp_path / "ref.fasta")).set_known_sites([str(tmp_path / "sites.vcf.gz")])
     if dbsnp:
         pipeline.set_dbsnp(str(tmp_path / "sites.vcf.gz"))
@@ -33,6 +35,8 @@ def stub_run(pipeline, tmp_path, dbsnp=True, microsatellites=True, cnvkit=True):
         pipeline.set_microsatellites(str(tmp_path / "microsatellites.list"))
     if cnvkit:
         pipeline.set_cnvkit_annotation(str(tmp_path / "refFlat.txt")).set_cnvkit_access(str(tmp_path / "access.bed"))
+    if genefuse:
+        pipeline.set_genefuse_cancer_gene_list(str(tmp_path / "genes.csv"))
     params = pipeline.build(workdir=str(tmp_path / "work"), cpus=1, memory="1 GB")
     cmd = ["nextflow", "run", str(MAIN_NF), "-params-file", params, "-stub-run"]
     subprocess.run(cmd, cwd=tmp_path / "work", check=True, capture_output=True)
@@ -101,6 +105,7 @@ def test_somatic_preprocessing_chain(tmp_path):
         .add(MSICaller(library="msisensor", normal=normal, tumor=tumor))
         .add(CNVCaller(library="cnvkit", normal=normal, tumor=tumor))
         .add(CNVCaller(library="cnvkit", normal=normal, tumor=tumor, bed_file=str(tmp_path / "regions.bed"), name="targeted"))
+        .add(GeneFusionCaller(library="genefuse", input_step=reads(tmp_path, "tumor")))
     )
     results = stub_run(pipeline, tmp_path)
 
@@ -122,6 +127,10 @@ def test_somatic_preprocessing_chain(tmp_path):
     names = ["normal_bwa_tumor_bwa_cnvkit", "targeted"]
     assert {p.name for p in (results / "cnv" / "cnvkit").iterdir()} == {f"cnv_{n}.txt" for n in names} | set(names)
     assert (results / "cnv" / "cnvkit" / "targeted" / "reference.cnn").exists()
+    # GeneFuse reports on the raw tumor reads, named like COSAP's gene_fusion_<name>.json
+    assert {p.name for p in (results / "gene_fusion" / "genefuse").iterdir()} == {
+        "gene_fusion_tumor.json", "gene_fusion_tumor.html"
+    }
     # mutect and mutect2 are the same tool, paired and tumor-only
     names = ["normal_bwa_tumor_bwa_mutect", "tumor_bwa_mutect2"]
     prefixes = ["", "unfiltered_", "snp_", "indel_", "other_variants_"]
@@ -199,6 +208,9 @@ def test_needs_normal(tmp_path, library, tool):
     ("cnv", "sample_bwa_tumor_bwa_cnvkit", "normal", "variant_calling/sample_bwa_deepvariant", "is not a BAM, CNV needs"),
     ("variant_calling", "sample_bwa_deepvariant", "normal", "cnv/sample_bwa_tumor_bwa_cnvkit", "is a CNV step, nothing can read"),
     ("cnv", "sample_bwa_tumor_bwa_cnvkit", "normal", None, "CNVkit needs a normal and a tumor"),
+    ("genefusion", "sample", "input", "trim/tumor", "'trim/tumor' is not a FASTQ input, gene fusion needs the raw FASTQ pair"),
+    ("genefusion", "sample", "input", "mapping/sample_bwa", "'mapping/sample_bwa' is not a FASTQ input"),
+    ("variant_calling", "sample_bwa_deepvariant", "normal", "genefusion/sample", "is a gene fusion step, nothing can read"),
 ])
 def test_report_graph_checks(tmp_path, stage, step, role, ref, message):
     # The API can't build these, a hand-written params.json can
@@ -211,11 +223,14 @@ def test_report_graph_checks(tmp_path, stage, step, role, ref, message):
         .add(QualityController(library="qualimap", input_step=sample, name="sample"))
         .add(MSICaller(library="msisensor", normal=sample, tumor=tumor))
         .add(CNVCaller(library="cnvkit", normal=sample, tumor=tumor))
+        .add(GeneFusionCaller(library="genefuse", input_step=reads(tmp_path, "sample")))
+        .add(Trimmer(input_step=reads(tmp_path, "tumor")))
     )
-    for f in ["ref.fasta", "ref.fasta.fai", "microsatellites.list", "refFlat.txt", "access.bed"]:
+    for f in ["ref.fasta", "ref.fasta.fai", "microsatellites.list", "refFlat.txt", "access.bed", "genes.csv"]:
         (tmp_path / f).touch()
     pipeline.set_reference(str(tmp_path / "ref.fasta")).set_microsatellites(str(tmp_path / "microsatellites.list"))
     pipeline.set_cnvkit_annotation(str(tmp_path / "refFlat.txt")).set_cnvkit_access(str(tmp_path / "access.bed"))
+    pipeline.set_genefuse_cancer_gene_list(str(tmp_path / "genes.csv"))
     params = Path(pipeline.build(workdir=str(tmp_path / "work")))
     config = json.loads(params.read_text())
     config[stage][step][role] = ref
@@ -303,3 +318,13 @@ def test_cnvkit_needs_references(tmp_path, missing):
         stub_run(pipeline, tmp_path, cnvkit=False)
     assert "CNVkit needs an annotation and an access file" in error.value.stdout.decode()
     assert not (tmp_path / "work" / "results" / "bam").exists()
+
+
+def test_genefuse_needs_gene_list(tmp_path):
+    # Like COSAP's LibraryPaths.GENEFUSE_CANCER_GENE_LIST, the gene list is set on the pipeline
+    pipeline = Pipeline().add(GeneFusionCaller(library="genefuse", input_step=reads(tmp_path, "tumor")))
+
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        stub_run(pipeline, tmp_path, genefuse=False)
+    assert "GeneFuse needs a gene list" in error.value.stdout.decode()
+    assert not (tmp_path / "work" / "results" / "gene_fusion").exists()

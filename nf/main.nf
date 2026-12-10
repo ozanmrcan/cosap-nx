@@ -7,7 +7,7 @@
  * names the step(s) it reads from as "stage/name". Stages run in a fixed order,
  * each stage can hold any number of steps.
  *
- * Tools with a real process: fastp, bwa, bwa2, bowtie2, markduplicates, bqsr, mosdepth, qualimap, deepvariant, haplotypecaller, varscan_germline, mutect2, varscan, somaticsniper, strelka, vardict, muse, octopus, manta, msisensor, cnvkit.
+ * Tools with a real process: fastp, bwa, bwa2, bowtie2, markduplicates, bqsr, mosdepth, qualimap, deepvariant, haplotypecaller, varscan_germline, mutect2, varscan, somaticsniper, strelka, vardict, muse, octopus, manta, msisensor, cnvkit, genefuse.
  * Everything else uses the placeholder STEP process and only runs with -stub-run.
  */
 
@@ -36,6 +36,7 @@ include { MUSE            } from './modules/muse'
 include { OCTOPUS         } from './modules/octopus'
 include { MSISENSORPRO    } from './modules/msisensorpro'
 include { CNVKIT          } from './modules/cnvkit'
+include { GENEFUSE        } from './modules/genefuse'
 
 include { STEP as TRIM_STUB     } from './modules/step'
 include { STEP as MAPPING_STUB  } from './modules/step'
@@ -45,7 +46,7 @@ include { STEP as QC_STUB       } from './modules/step'
 include { STEP as CALLING_STUB  } from './modules/step'
 include { STEP as MSI_STUB      } from './modules/step'
 include { STEP as CNV_STUB      } from './modules/step'
-include { STEP as GENEFUSION    } from './modules/step'
+include { STEP as GENEFUSION_STUB } from './modules/step'
 
 // Inputs of a step by role: [input: 'trim/normal'] or [normal: '...', tumor: '...']
 def stepInputs(spec) {
@@ -132,9 +133,9 @@ workflow {
     def TOOLS = [trim: ['fastp'], mapping: ['bwa', 'bwa2', 'bowtie', 'bowtie2'], mdup: ['markduplicates'], calibrate: ['bqsr'],
                  quality_control: ['mosdepth', 'qualimap'],
                  variant_calling: ['deepvariant', 'haplotypecaller', 'varscan_germline', 'mutect', 'mutect2', 'varscan', 'varscan2', 'somaticsniper', 'strelka', 'vardict', 'vardictjava', 'muse', 'octopus', 'manta'],
-                 msi: ['msisensor'], cnv: ['cnvkit']]
+                 msi: ['msisensor'], cnv: ['cnvkit'], genefusion: ['genefuse']]
     // Stages that write reports only: nothing can read them
-    def TERMINAL = [quality_control: 'a QC step', msi: 'an MSI step', cnv: 'a CNV step']
+    def TERMINAL = [quality_control: 'a QC step', msi: 'an MSI step', cnv: 'a CNV step', genefusion: 'a gene fusion step']
     // Callers that call only in bed_file's regions; the others would ignore it, so it's an error for them
     def BED_CALLERS = ['mutect', 'mutect2', 'varscan', 'varscan2', 'vardict', 'vardictjava', 'manta']
 
@@ -146,11 +147,15 @@ workflow {
         stageSteps(stage).each { name, spec ->
             stepInputs(spec).each { role, ref ->
                 if (!(ref in known)) error "${stage}/${name}: ${role} '${ref}' is not a step in this pipeline"
-                // QC, MSI and CNV write reports only, and read BAMs only
+                // QC, MSI, CNV and gene fusion write reports only; QC, MSI and CNV read BAMs only
                 def terminal = TERMINAL.find { ref.startsWith("${it.key}/") }
                 if (terminal) error "${stage}/${name}: ${role} '${ref}' is ${terminal.value}, nothing can read its output"
-                def fastq = ref.startsWith('trim/') || (ref.startsWith('inputs/') && params.inputs[ref - 'inputs/'].type == 'fastq')
-                if (stage in TERMINAL && (fastq || ref.startsWith('variant_calling/'))) {
+                def rawFastq = ref.startsWith('inputs/') && params.inputs[ref - 'inputs/'].type == 'fastq'
+                def fastq = ref.startsWith('trim/') || rawFastq
+                // GeneFuse reads the raw FASTQ pair, like COSAP
+                if (stage == 'genefusion') {
+                    if (!rawFastq) error "${stage}/${name}: ${role} '${ref}' is not a FASTQ input, gene fusion needs the raw FASTQ pair"
+                } else if (stage in TERMINAL && (fastq || ref.startsWith('variant_calling/'))) {
                     error "${stage}/${name}: ${role} '${ref}' is not a BAM, ${[msi: 'MSI', cnv: 'CNV'][stage] ?: 'QC'} needs a mapping, mdup or calibrate step or a BAM input"
                 }
             }
@@ -196,6 +201,9 @@ workflow {
             if (spec.library == 'cnvkit' && !(params.references.cnvkit_annotation && params.references.cnvkit_access)) {
                 error "${stage}/${name}: CNVkit needs an annotation and an access file, add references.cnvkit_annotation and references.cnvkit_access"
             }
+            if (spec.library == 'genefuse' && !params.references.genefuse_cancer_gene_list) {
+                error "${stage}/${name}: GeneFuse needs a gene list, add references.genefuse_cancer_gene_list"
+            }
             if (stage == 'variant_calling' && spec.bed_file && spec.library in TOOLS[stage] && !(spec.library in BED_CALLERS)) {
                 error "${stage}/${name}: ${spec.library} does not support bed_file, only ${BED_CALLERS.join(', ')} do"
             }
@@ -235,6 +243,11 @@ workflow {
     )
     def cnvkit_access = Channel.value(
         params.references.cnvkit_access ? file(params.references.cnvkit_access, checkIfExists: !workflow.stubRun) : []
+    )
+
+    // Gene list for GeneFuse
+    def gene_list = Channel.value(
+        params.references.genefuse_cancer_gene_list ? file(params.references.genefuse_cancer_gene_list, checkIfExists: !workflow.stubRun) : []
     )
 
     def done = Channel.fromList(
@@ -355,5 +368,11 @@ workflow {
     CNVKIT(cnv.cnvkit.map(withBed), fasta, ref_index, cnvkit_annotation, cnvkit_access)
     CNV_STUB(cnv.other)
 
-    GENEFUSION(link('genefusion', done))
+    // Gene fusion reports are terminal too
+    def genefusion = link('genefusion', done).branch { meta, files ->
+        genefuse: meta.library == 'genefuse'
+        other   : true
+    }
+    GENEFUSE(genefusion.genefuse, fasta, ref_index, gene_list)
+    GENEFUSION_STUB(genefusion.other)
 }

@@ -5,7 +5,7 @@ Everything is imported from `cosap_nx`:
 ```python
 from cosap_nx import (
     FastqReader, BamReader,
-    Trimmer, Mapper, MDUP, Recalibrator, QualityController, VariantCaller, MSICaller, CNVCaller,
+    Trimmer, Mapper, MDUP, Recalibrator, QualityController, VariantCaller, MSICaller, CNVCaller, GeneFusionCaller,
     Pipeline, PipelineRunner, VariantComparator,
 )
 ```
@@ -157,13 +157,23 @@ Copy number variation. `"cnvkit"` (COSAP's name) runs COSAP's `cnvkit.py batch t
 
 Default name: `<normal>_<tumor>_<library>`, as in COSAP. Nothing reads its output.
 
+### GeneFusionCaller
+
+```python
+GeneFusionCaller(library: str, input_step: List[FastqReader], name: str = None)
+```
+
+Gene fusions. `"genefuse"` (COSAP's name) runs COSAP's `genefuse -r <ref> -f <gene list> -1 <R1> -2 <R2> -j <json> -h <html> -t <cpus>` with the pipeline's `genefuse_cancer_gene_list`. The input is a FASTQ pair (two `FastqReader`s), as in COSAP, which runs it on the raw reads; a `Trimmer` or a BAM is a `TypeError`. It writes `results/gene_fusion/genefuse/gene_fusion_<name>.json` (each fusion with its genes, exon/intron and breakpoint positions, supporting reads) and `gene_fusion_<name>.html`.
+
+Default name: the reads' name, as in COSAP. Nothing reads its output.
+
 ---
 
 ## Pipeline
 
 ```python
 Pipeline(ref_fasta: str = None, known_sites: List[str] = [], dbsnp: str = None, microsatellites: str = None,
-         cnvkit_annotation: str = None, cnvkit_access: str = None)
+         cnvkit_annotation: str = None, cnvkit_access: str = None, genefuse_cancer_gene_list: str = None)
 ```
 
 `known_sites` are the VCFs BQSR uses (e.g. dbSNP, Mills, 1000G), each with a `.tbi` or `.idx`. Only needed with a `Recalibrator`.
@@ -173,6 +183,8 @@ Pipeline(ref_fasta: str = None, known_sites: List[str] = [], dbsnp: str = None, 
 `microsatellites` is the microsatellite list of the reference, from `msisensor-pro scan -d <ref> -o <list>` (COSAP's `LibraryPaths.MSISENSOR_MICROSATELLITES`). Only needed with an `MSICaller`.
 
 `cnvkit_annotation` is a refFlat gene annotation (e.g. UCSC's `refFlat.txt`, COSAP's `LibraryPaths.CNVKIT_ANNOTATION`) and `cnvkit_access` the reference's accessible regions, from `cnvkit.py access <ref> -s 5000 -o <bed>` (COSAP's `LibraryPaths.CNVKIT_ACCESS`). Only needed with a `CNVCaller`.
+
+`genefuse_cancer_gene_list` is the GeneFuse gene list, a CSV of the genes to look for fusions in with their exon coordinates (e.g. GeneFuse's `genes/cancer.hg38.csv`, COSAP's `LibraryPaths.GENEFUSE_CANCER_GENE_LIST`). Only needed with a `GeneFusionCaller`.
 
 ### `add(step) -> Pipeline`
 
@@ -198,9 +210,13 @@ Sets the microsatellite list for MSIsensor-pro.
 
 Set the refFlat annotation and the access file for CNVkit.
 
+### `set_genefuse_cancer_gene_list(genefuse_cancer_gene_list) -> Pipeline`
+
+Sets the gene list for GeneFuse.
+
 ### `build(workdir: str, cpus: int = 4, memory: str = "8 GB") -> str`
 
-Checks the inputs, `<ref>`, `<ref>.fai` and the known sites (required if there is a `Recalibrator`) and dbSNP, the microsatellite list and the CNVkit files if set, then writes `<workdir>/params.json` and returns its path. `cpus` and `memory` are used for every step. Nextflow's local executor refuses tasks that ask for more than the machine has.
+Checks the inputs, `<ref>`, `<ref>.fai` and the known sites (required if there is a `Recalibrator`) and dbSNP, the microsatellite list, the CNVkit files and the GeneFuse gene list if set, then writes `<workdir>/params.json` and returns its path. `cpus` and `memory` are used for every step. Nextflow's local executor refuses tasks that ask for more than the machine has.
 
 ```python
 pipeline = Pipeline(ref_fasta="ref.fasta")
@@ -292,7 +308,7 @@ What `build()` writes and `nf/main.nf` reads:
 }
 ```
 
-Each stage (`trim`, `mapping`, `mdup`, `calibrate`, `quality_control`, `variant_calling`, `msi`, `cnv`) maps step names to their settings. Steps refer to their inputs as `"stage/name"`. A step can also have its own `cpus` and `memory`, which override `defaults`.
+Each stage (`trim`, `mapping`, `mdup`, `calibrate`, `quality_control`, `variant_calling`, `msi`, `cnv`, `genefusion`) maps step names to their settings. Steps refer to their inputs as `"stage/name"`. A step can also have its own `cpus` and `memory`, which override `defaults`.
 
 ---
 

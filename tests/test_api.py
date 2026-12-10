@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from cosap_nx import (MDUP, BamReader, CNVCaller, FastqReader, Mapper, MSICaller, Pipeline, QualityController, Recalibrator, Trimmer,
-                      VariantCaller)
+from cosap_nx import (MDUP, BamReader, CNVCaller, FastqReader, GeneFusionCaller, Mapper, MSICaller, Pipeline, QualityController,
+                      Recalibrator, Trimmer, VariantCaller)
 
 # build() only checks that input files exist, so empty placeholder files are enough.
 
@@ -11,7 +11,7 @@ from cosap_nx import (MDUP, BamReader, CNVCaller, FastqReader, Mapper, MSICaller
 @pytest.fixture
 def files(tmp_path):
     names = ["ref.fasta", "ref.fasta.fai", "sample.bam", "sample.bam.bai", "sample_R1.fastq.gz", "sample_R2.fastq.gz",
-             "dbsnp.vcf.gz", "dbsnp.vcf.gz.tbi", "regions.bed", "sites.list", "refFlat.txt", "access.bed"]
+             "dbsnp.vcf.gz", "dbsnp.vcf.gz.tbi", "regions.bed", "sites.list", "refFlat.txt", "access.bed", "genes.csv"]
     for name in names:
         (tmp_path / name).touch()
     return {name: str(tmp_path / name) for name in names}
@@ -205,6 +205,36 @@ def test_missing_cnvkit_files(files, tmp_path):
          .add(cnv).build(workdir=str(tmp_path / "work")))
     with pytest.raises(FileNotFoundError, match="CNVkit annotation"):
         Pipeline(ref_fasta=files["ref.fasta"], cnvkit_annotation="missing.txt").add(cnv).build(workdir=str(tmp_path / "work"))
+
+
+def test_gene_fusion_caller(files, tmp_path):
+    # Reads the raw FASTQ pair, default name is the reads' name as in COSAP; the gene list is Pipeline-level
+    reads = fastqs(files)
+    fusion = GeneFusionCaller(library="GeneFuse", input_step=reads)
+    path = (Pipeline(ref_fasta=files["ref.fasta"]).set_genefuse_cancer_gene_list(files["genes.csv"])
+            .add(fusion).add(Mapper(library="bwa", input_step=reads, params={"read_groups": {"SM": "sample"}}))
+            .build(workdir=str(tmp_path / "work")))
+    config = json.load(open(path))
+
+    assert config["genefusion"] == {"sample": {"input": "inputs/sample", "library": "genefuse"}}
+    assert config["mapping"]["sample_bwa"]["input"] == "inputs/sample"
+    assert config["references"] == {"fasta": files["ref.fasta"], "genefuse_cancer_gene_list": files["genes.csv"]}
+
+
+def test_gene_fusion_caller_needs_fastqs(files):
+    with pytest.raises(TypeError, match="needs a FASTQ pair"):
+        GeneFusionCaller(library="genefuse", input_step=Trimmer(input_step=fastqs(files)))
+    with pytest.raises(TypeError, match="needs a FASTQ pair"):
+        GeneFusionCaller(library="genefuse", input_step=BamReader(files["sample.bam"]))
+    with pytest.raises(ValueError, match="read=1"):
+        GeneFusionCaller(library="genefuse", input_step=fastqs(files)[:1])
+
+
+def test_missing_gene_fusion_list(files, tmp_path):
+    fusion = GeneFusionCaller(library="genefuse", input_step=fastqs(files))
+    with pytest.raises(FileNotFoundError, match="GeneFuse gene list"):
+        (Pipeline(ref_fasta=files["ref.fasta"], genefuse_cancer_gene_list="missing.csv")
+         .add(fusion).build(workdir=str(tmp_path / "work")))
 
 
 def test_recalibrator_needs_known_sites(files, tmp_path):

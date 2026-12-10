@@ -12,7 +12,7 @@ your script  →  params.json  →  nextflow run nf/main.nf  →  tools in conta
 
 1. In Python you create steps. Each step points at the step(s) it reads from, like in COSAP.
 2. `Pipeline.build()` follows those links back to the inputs and writes `params.json`, which lists every step by stage.
-3. `PipelineRunner.run_pipeline()` runs Nextflow on that file. Stages run in a fixed order (trim → mapping → mdup → calibrate → quality_control → variant_calling → msi → cnv), and each stage can hold any number of steps.
+3. `PipelineRunner.run_pipeline()` runs Nextflow on that file. Stages run in a fixed order (trim → mapping → mdup → calibrate → quality_control → variant_calling → msi → cnv → genefusion), and each stage can hold any number of steps.
 
 Python doesn't know which tools exist. The workflow checks that before running anything and stops with a clear error if a tool isn't supported yet.
 
@@ -182,6 +182,20 @@ pipeline.add(CNVCaller(library="cnvkit", normal=BamReader("normal.bam"), tumor=B
 
 With `bed_file` (an exome or panel's targets) CNVkit runs in its default hybrid mode; without one it runs `--method wgs`. `results/cnv/cnvkit/cnv_<step>.txt` lists the genes with a copy number change (gene, log2 ratio, depth, number of bins). `results/cnv/cnvkit/<step>/` has batch's files: bin ratios (`.cnr`), segments (`.cns`, `.call.cns`), coverages and the pooled reference (`reference.cnn`). As with QC and MSI, no other step can read them.
 
+### Gene fusions
+
+`GeneFusionCaller` runs GeneFuse on a sample's raw FASTQ pair, as COSAP does (not on trimmed reads or a BAM). It needs a gene list with the genes to check and their exons, e.g. `genes/cancer.hg38.csv` from GeneFuse's GitHub repository:
+
+```python
+from cosap_nx import GeneFusionCaller
+
+reads = [FastqReader("tumor_R1.fastq.gz", read=1), FastqReader("tumor_R2.fastq.gz", read=2)]
+pipeline = Pipeline(ref_fasta="/refs/ref.fasta", genefuse_cancer_gene_list="/refs/cancer.hg38.csv")
+pipeline.add(GeneFusionCaller(library="genefuse", input_step=reads))
+```
+
+`results/gene_fusion/genefuse/gene_fusion_<step>.json` lists each fusion found (the two genes, the exon or intron and position of each side of the breakpoint, and the supporting reads); `gene_fusion_<step>.html` is the same as a report. No other step can read them.
+
 ---
 
 ## Comparing results
@@ -236,6 +250,7 @@ analysis/
     bamqc/qualimap/<step>/   qualimap HTML report and genome_results.txt
     msi/msisensor/           MSI score, with the per-site files
     cnv/cnvkit/              gene metrics, with batch's files in <step>/
+    gene_fusion/genefuse/    fusions as JSON and HTML
     vcf/<caller>/
     variants.json            every VCF with mapper, caller and sample
     comparison/<sample>/     with compare=True
