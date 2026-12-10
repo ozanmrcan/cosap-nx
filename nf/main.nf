@@ -7,7 +7,7 @@
  * names the step(s) it reads from as "stage/name". Stages run in a fixed order,
  * each stage can hold any number of steps.
  *
- * Tools with a real process: fastp, bwa, bwa2, bowtie2, markduplicates, bqsr, mosdepth, qualimap, deepvariant, haplotypecaller, varscan_germline, mutect2, varscan, somaticsniper, strelka, vardict, muse, octopus, manta, msisensor, cnvkit, genefuse.
+ * Tools with a real process: fastp, bwa, bwa2, bowtie2, markduplicates, bqsr, mosdepth, qualimap, deepvariant, haplotypecaller, varscan_germline, mutect2, varscan, somaticsniper, strelka, vardict, muse, octopus, manta, msisensor, cnvkit, genefuse, vep.
  * Everything else uses the placeholder STEP process and only runs with -stub-run.
  */
 
@@ -37,6 +37,7 @@ include { OCTOPUS         } from './modules/octopus'
 include { MSISENSORPRO    } from './modules/msisensorpro'
 include { CNVKIT          } from './modules/cnvkit'
 include { GENEFUSE        } from './modules/genefuse'
+include { VEP             } from './modules/vep'
 
 include { STEP as TRIM_STUB     } from './modules/step'
 include { STEP as MAPPING_STUB  } from './modules/step'
@@ -47,6 +48,7 @@ include { STEP as CALLING_STUB  } from './modules/step'
 include { STEP as MSI_STUB      } from './modules/step'
 include { STEP as CNV_STUB      } from './modules/step'
 include { STEP as GENEFUSION_STUB } from './modules/step'
+include { STEP as ANNOTATION_STUB } from './modules/step'
 
 // Inputs of a step by role: [input: 'trim/normal'] or [normal: '...', tumor: '...']
 def stepInputs(spec) {
@@ -128,14 +130,15 @@ def inputFiles(name, s) {
 }
 
 workflow {
-    def STAGES = ['trim', 'mapping', 'mdup', 'calibrate', 'quality_control', 'variant_calling', 'msi', 'cnv', 'genefusion']
+    def STAGES = ['trim', 'mapping', 'mdup', 'calibrate', 'quality_control', 'variant_calling', 'msi', 'cnv', 'genefusion', 'annotation']
     // Tools with a real process, per stage
     def TOOLS = [trim: ['fastp'], mapping: ['bwa', 'bwa2', 'bowtie', 'bowtie2'], mdup: ['markduplicates'], calibrate: ['bqsr'],
                  quality_control: ['mosdepth', 'qualimap'],
                  variant_calling: ['deepvariant', 'haplotypecaller', 'varscan_germline', 'mutect', 'mutect2', 'varscan', 'varscan2', 'somaticsniper', 'strelka', 'vardict', 'vardictjava', 'muse', 'octopus', 'manta'],
-                 msi: ['msisensor'], cnv: ['cnvkit'], genefusion: ['genefuse']]
+                 msi: ['msisensor'], cnv: ['cnvkit'], genefusion: ['genefuse'], annotation: ['vep']]
     // Stages that write reports only: nothing can read them
-    def TERMINAL = [quality_control: 'a QC step', msi: 'an MSI step', cnv: 'a CNV step', genefusion: 'a gene fusion step']
+    def TERMINAL = [quality_control: 'a QC step', msi: 'an MSI step', cnv: 'a CNV step', genefusion: 'a gene fusion step',
+                    annotation: 'an annotation step']
     // Callers that call only in bed_file's regions; the others would ignore it, so it's an error for them
     def BED_CALLERS = ['mutect', 'mutect2', 'varscan', 'varscan2', 'vardict', 'vardictjava', 'manta']
 
@@ -147,7 +150,7 @@ workflow {
         stageSteps(stage).each { name, spec ->
             stepInputs(spec).each { role, ref ->
                 if (!(ref in known)) error "${stage}/${name}: ${role} '${ref}' is not a step in this pipeline"
-                // QC, MSI, CNV and gene fusion write reports only; QC, MSI and CNV read BAMs only
+                // QC, MSI, CNV, gene fusion and annotation write reports only; QC, MSI and CNV read BAMs only
                 def terminal = TERMINAL.find { ref.startsWith("${it.key}/") }
                 if (terminal) error "${stage}/${name}: ${role} '${ref}' is ${terminal.value}, nothing can read its output"
                 def rawFastq = ref.startsWith('inputs/') && params.inputs[ref - 'inputs/'].type == 'fastq'
@@ -155,6 +158,10 @@ workflow {
                 // GeneFuse reads the raw FASTQ pair, like COSAP
                 if (stage == 'genefusion') {
                     if (!rawFastq) error "${stage}/${name}: ${role} '${ref}' is not a FASTQ input, gene fusion needs the raw FASTQ pair"
+                } else if (stage == 'annotation') {
+                    // Annotation reads a caller's VCF, not a gVCF
+                    if (!ref.startsWith('variant_calling/')) error "${stage}/${name}: ${role} '${ref}' is not a VCF, annotation needs a variant_calling step"
+                    if (stageSteps('variant_calling')[ref - 'variant_calling/']?.gvcf) error "${stage}/${name}: ${role} '${ref}' writes a gVCF, annotation needs a VCF"
                 } else if (stage in TERMINAL && (fastq || ref.startsWith('variant_calling/'))) {
                     error "${stage}/${name}: ${role} '${ref}' is not a BAM, ${[msi: 'MSI', cnv: 'CNV'][stage] ?: 'QC'} needs a mapping, mdup or calibrate step or a BAM input"
                 }
@@ -204,6 +211,9 @@ workflow {
             if (spec.library == 'genefuse' && !params.references.genefuse_cancer_gene_list) {
                 error "${stage}/${name}: GeneFuse needs a gene list, add references.genefuse_cancer_gene_list"
             }
+            if (spec.library == 'vep' && !params.references.vep_cache) {
+                error "${stage}/${name}: VEP needs a cache directory, add references.vep_cache"
+            }
             if (stage == 'variant_calling' && spec.bed_file && spec.library in TOOLS[stage] && !(spec.library in BED_CALLERS)) {
                 error "${stage}/${name}: ${spec.library} does not support bed_file, only ${BED_CALLERS.join(', ')} do"
             }
@@ -248,6 +258,11 @@ workflow {
     // Gene list for GeneFuse
     def gene_list = Channel.value(
         params.references.genefuse_cancer_gene_list ? file(params.references.genefuse_cancer_gene_list, checkIfExists: !workflow.stubRun) : []
+    )
+
+    // Cache directory for VEP
+    def vep_cache = Channel.value(
+        params.references.vep_cache ? file(params.references.vep_cache, checkIfExists: !workflow.stubRun) : []
     )
 
     def done = Channel.fromList(
@@ -375,4 +390,12 @@ workflow {
     }
     GENEFUSE(genefusion.genefuse, fasta, ref_index, gene_list)
     GENEFUSION_STUB(genefusion.other)
+
+    // Annotations are terminal too
+    def annotation = link('annotation', done).branch { meta, files ->
+        vep  : meta.library == 'vep'
+        other: true
+    }
+    VEP(annotation.vep, fasta, ref_index, vep_cache)
+    ANNOTATION_STUB(annotation.other)
 }

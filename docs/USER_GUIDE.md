@@ -12,7 +12,7 @@ your script  →  params.json  →  nextflow run nf/main.nf  →  tools in conta
 
 1. In Python you create steps. Each step points at the step(s) it reads from, like in COSAP.
 2. `Pipeline.build()` follows those links back to the inputs and writes `params.json`, which lists every step by stage.
-3. `PipelineRunner.run_pipeline()` runs Nextflow on that file. Stages run in a fixed order (trim → mapping → mdup → calibrate → quality_control → variant_calling → msi → cnv → genefusion), and each stage can hold any number of steps.
+3. `PipelineRunner.run_pipeline()` runs Nextflow on that file. Stages run in a fixed order (trim → mapping → mdup → calibrate → quality_control → variant_calling → msi → cnv → genefusion → annotation), and each stage can hold any number of steps.
 
 Python doesn't know which tools exist. The workflow checks that before running anything and stops with a clear error if a tool isn't supported yet.
 
@@ -196,6 +196,20 @@ pipeline.add(GeneFusionCaller(library="genefuse", input_step=reads))
 
 `results/gene_fusion/genefuse/gene_fusion_<step>.json` lists each fusion found (the two genes, the exon or intron and position of each side of the breakpoint, and the supporting reads); `gene_fusion_<step>.html` is the same as a report. No other step can read them.
 
+### Annotation
+
+`Annotator` runs Ensembl VEP on a variant caller's VCF, as COSAP does. It needs a VEP cache directory, the folder that holds `homo_sapiens/116_GRCh38/` after unpacking Ensembl's indexed cache tarball (`homo_sapiens_vep_116_GRCh38.tar.gz`, about 28 GB; only the chromosomes you need have to be unpacked). The cache's version should match VEP's (the container is release 116):
+
+```python
+from cosap_nx import Annotator
+
+mutect = VariantCaller(library="mutect2", germline=normal, tumor=tumor)
+pipeline = Pipeline(ref_fasta="/refs/ref.fasta", vep_cache="/refs/vep")
+pipeline.add(Annotator(input_step=mutect, library="vep"))
+```
+
+`results/annotation/vep/annotated_<step>.tsv` is VEP's tab-separated table: one row per variant and transcript (or regulatory feature) it overlaps, with the consequence (`missense_variant`, `intron_variant`...), gene symbol, protein change, SIFT/PolyPhen, known variant IDs and population frequencies. VEP reads every record of the VCF, filtered ones too. No other step can read it, and an annotator can't read a gVCF.
+
 ---
 
 ## Comparing results
@@ -251,6 +265,7 @@ analysis/
     msi/msisensor/           MSI score, with the per-site files
     cnv/cnvkit/              gene metrics, with batch's files in <step>/
     gene_fusion/genefuse/    fusions as JSON and HTML
+    annotation/vep/          VEP tables
     vcf/<caller>/
     variants.json            every VCF with mapper, caller and sample
     comparison/<sample>/     with compare=True

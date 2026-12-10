@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from cosap_nx import (MDUP, CNVCaller, FastqReader, GeneFusionCaller, Mapper, MSICaller, Pipeline, QualityController, Recalibrator,
+from cosap_nx import (MDUP, Annotator, CNVCaller, FastqReader, GeneFusionCaller, Mapper, MSICaller, Pipeline, QualityController, Recalibrator,
                       Trimmer, VariantCaller)
 
 # Runs nf/main.nf with -stub-run: no tools or containers, only checks that
@@ -19,7 +19,7 @@ pytestmark = [
 ]
 
 
-def stub_run(pipeline, tmp_path, dbsnp=True, microsatellites=True, cnvkit=True, genefuse=True):
+def stub_run(pipeline, tmp_path, dbsnp=True, microsatellites=True, cnvkit=True, genefuse=True, vep_cache=True):
     (tmp_path / "ref.fasta").touch()
     (tmp_path / "ref.fasta.fai").touch()
     (tmp_path / "sites.vcf.gz").touch()
@@ -28,6 +28,7 @@ def stub_run(pipeline, tmp_path, dbsnp=True, microsatellites=True, cnvkit=True, 
     (tmp_path / "refFlat.txt").touch()
     (tmp_path / "access.bed").touch()
     (tmp_path / "genes.csv").touch()
+    (tmp_path / "vep_cache").mkdir(exist_ok=True)
     pipeline.set_reference(str(tmp_path / "ref.fasta")).set_known_sites([str(tmp_path / "sites.vcf.gz")])
     if dbsnp:
         pipeline.set_dbsnp(str(tmp_path / "sites.vcf.gz"))
@@ -37,6 +38,8 @@ def stub_run(pipeline, tmp_path, dbsnp=True, microsatellites=True, cnvkit=True, 
         pipeline.set_cnvkit_annotation(str(tmp_path / "refFlat.txt")).set_cnvkit_access(str(tmp_path / "access.bed"))
     if genefuse:
         pipeline.set_genefuse_cancer_gene_list(str(tmp_path / "genes.csv"))
+    if vep_cache:
+        pipeline.set_vep_cache(str(tmp_path / "vep_cache"))
     params = pipeline.build(workdir=str(tmp_path / "work"), cpus=1, memory="1 GB")
     cmd = ["nextflow", "run", str(MAIN_NF), "-params-file", params, "-stub-run"]
     subprocess.run(cmd, cwd=tmp_path / "work", check=True, capture_output=True)
@@ -107,6 +110,11 @@ def test_somatic_preprocessing_chain(tmp_path):
         .add(CNVCaller(library="cnvkit", normal=normal, tumor=tumor, bed_file=str(tmp_path / "regions.bed"), name="targeted"))
         .add(GeneFusionCaller(library="genefuse", input_step=reads(tmp_path, "tumor")))
     )
+    # VEP on two callers' VCFs, and the placeholder annotator on one
+    calls = {s.name: s for s in pipeline.steps if isinstance(s, VariantCaller)}
+    pipeline.add(Annotator(calls["normal_bwa_tumor_bwa_mutect"], "vep"))
+    pipeline.add(Annotator(calls["normal_bwa_tumor_bwa_strelka"], "vep"))
+    pipeline.add(Annotator(calls["normal_bwa_tumor_bwa_mutect"], "annovar"))
     results = stub_run(pipeline, tmp_path)
 
     assert (results / "fastq" / "fastp" / "trimmed_normal_1.fastq.gz").exists()
@@ -131,6 +139,14 @@ def test_somatic_preprocessing_chain(tmp_path):
     assert {p.name for p in (results / "gene_fusion" / "genefuse").iterdir()} == {
         "gene_fusion_tumor.json", "gene_fusion_tumor.html"
     }
+    # VEP tables named like COSAP's annotated_<name>.tsv, with VEP's stats page; the placeholder gets the caller's VCF + index
+    names = ["normal_bwa_tumor_bwa_mutect_vep", "normal_bwa_tumor_bwa_strelka_vep"]
+    assert {p.name for p in (results / "annotation" / "vep").iterdir()} == {
+        f"annotated_{n}.tsv{ext}" for n in names for ext in ["", "_summary.html"]
+    }
+    assert (results / "annotation" / "normal_bwa_tumor_bwa_mutect_annovar.tsv").read_text().strip() == (
+        "annovar on: normal_bwa_tumor_bwa_mutect.vcf.gz normal_bwa_tumor_bwa_mutect.vcf.gz.tbi"
+    )
     # mutect and mutect2 are the same tool, paired and tumor-only
     names = ["normal_bwa_tumor_bwa_mutect", "tumor_bwa_mutect2"]
     prefixes = ["", "unfiltered_", "snp_", "indel_", "other_variants_"]
@@ -211,6 +227,11 @@ def test_needs_normal(tmp_path, library, tool):
     ("genefusion", "sample", "input", "trim/tumor", "'trim/tumor' is not a FASTQ input, gene fusion needs the raw FASTQ pair"),
     ("genefusion", "sample", "input", "mapping/sample_bwa", "'mapping/sample_bwa' is not a FASTQ input"),
     ("variant_calling", "sample_bwa_deepvariant", "normal", "genefusion/sample", "is a gene fusion step, nothing can read"),
+    ("annotation", "sample_bwa_deepvariant_vep", "input", "mapping/sample_bwa", "is not a VCF, annotation needs a variant_calling step"),
+    ("annotation", "sample_bwa_deepvariant_vep", "input", "inputs/sample", "is not a VCF, annotation needs"),
+    ("annotation", "sample_bwa_deepvariant_vep", "input", "quality_control/sample", "is a QC step, nothing can read"),
+    ("variant_calling", "sample_bwa_deepvariant", "normal", "annotation/sample_bwa_deepvariant_vep", "is an annotation step, nothing can read"),
+    ("variant_calling", "sample_bwa_deepvariant", "gvcf", True, "writes a gVCF, annotation needs a VCF"),
 ])
 def test_report_graph_checks(tmp_path, stage, step, role, ref, message):
     # The API can't build these, a hand-written params.json can
@@ -226,8 +247,11 @@ def test_report_graph_checks(tmp_path, stage, step, role, ref, message):
         .add(GeneFusionCaller(library="genefuse", input_step=reads(tmp_path, "sample")))
         .add(Trimmer(input_step=reads(tmp_path, "tumor")))
     )
+    pipeline.add(Annotator(next(s for s in pipeline.steps if isinstance(s, VariantCaller)), "vep"))
     for f in ["ref.fasta", "ref.fasta.fai", "microsatellites.list", "refFlat.txt", "access.bed", "genes.csv"]:
         (tmp_path / f).touch()
+    (tmp_path / "vep_cache").mkdir()
+    pipeline.set_vep_cache(str(tmp_path / "vep_cache"))
     pipeline.set_reference(str(tmp_path / "ref.fasta")).set_microsatellites(str(tmp_path / "microsatellites.list"))
     pipeline.set_cnvkit_annotation(str(tmp_path / "refFlat.txt")).set_cnvkit_access(str(tmp_path / "access.bed"))
     pipeline.set_genefuse_cancer_gene_list(str(tmp_path / "genes.csv"))
@@ -328,3 +352,14 @@ def test_genefuse_needs_gene_list(tmp_path):
         stub_run(pipeline, tmp_path, genefuse=False)
     assert "GeneFuse needs a gene list" in error.value.stdout.decode()
     assert not (tmp_path / "work" / "results" / "gene_fusion").exists()
+
+
+def test_vep_needs_cache(tmp_path):
+    # Like COSAP's LibraryPaths.ENSEMBL_VEP, the cache directory is set on the pipeline
+    sample = Mapper(library="bwa", input_step=reads(tmp_path, "sample"), params={"read_groups": {"SM": "sample"}})
+    pipeline = Pipeline().add(Annotator(VariantCaller(library="deepvariant", germline=sample), "vep"))
+
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        stub_run(pipeline, tmp_path, vep_cache=False)
+    assert "VEP needs a cache directory" in error.value.stdout.decode()
+    assert not (tmp_path / "work" / "results" / "bam").exists()

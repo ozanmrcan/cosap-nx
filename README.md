@@ -72,6 +72,7 @@ More in [examples/](examples/) and the [user guide](docs/USER_GUIDE.md).
 | `MSICaller(library, normal, tumor)` | msi | `msisensor` (MSIsensor-pro) |
 | `CNVCaller(library, normal, tumor, bed_file=None)` | cnv | `cnvkit` (CNVkit) |
 | `GeneFusionCaller(library, input_step)` | genefusion | `genefuse` (GeneFuse, on a FASTQ pair) |
+| `Annotator(input_step, library)` | annotation | `vep` (Ensembl VEP, on a caller's VCF) |
 
 Any other step or tool can already be put in a pipeline and tested with `-stub-run`, which runs placeholders instead of tools. A normal run stops and tells you which tool isn't supported yet.
 
@@ -111,6 +112,7 @@ workdir/
     msi/msisensor/msi_<step>.txt          # MSI score, and msisensor-pro's _all, _dis, _unstable
     cnv/cnvkit/cnv_<step>.txt             # gene metrics, and cnvkit batch's files in cnv/cnvkit/<step>/
     gene_fusion/genefuse/gene_fusion_<step>.json(.html)  # fusions found, JSON and HTML report
+    annotation/vep/annotated_<step>.tsv   # VEP's table, one row per variant and transcript
     variants.json
     comparison/<sample>/                  # with compare=True
     logs/trace.txt, report.html, timeline.html
@@ -141,6 +143,7 @@ nextflow run nf/main.nf -params-file workdir/params.json -stub-run
 - `msisensor`: a microsatellite list of the reference (`msisensor-pro scan -d <ref> -o <list>`), given as `Pipeline(microsatellites=...)`.
 - `cnvkit`: a refFlat gene annotation (e.g. UCSC's `refFlat.txt`) and an access file (`cnvkit.py access <ref> -s 5000 -o <bed>`), given as `Pipeline(cnvkit_annotation=..., cnvkit_access=...)`.
 - `genefuse`: a GeneFuse gene list (e.g. GeneFuse's `genes/cancer.hg38.csv`), given as `Pipeline(genefuse_cancer_gene_list=...)`.
+- `vep`: a VEP cache directory (the folder holding `homo_sapiens/<version>_GRCh38/`, from Ensembl's indexed cache tarball), given as `Pipeline(vep_cache=...)`.
 - BAM inputs need a `.bai`.
 
 ## Tests
@@ -149,7 +152,7 @@ nextflow run nf/main.nf -params-file workdir/params.json -stub-run
 pip install -e ".[dev]"
 pytest              # API and comparator, about a second
 pytest -m stub      # workflow wiring with -stub-run, about 20 s
-pytest -m slow      # one real chr20 run and one Mutect2 + VarScan + SomaticSniper + Strelka + VarDict + MuSE + MSIsensor-pro run, a Manta run and a CNVkit run on a tumor/normal pair, and GeneFuse on simulated reads, about 20 min, needs Docker and ../data
+pytest -m slow      # one real chr20 run and one Mutect2 + VarScan + SomaticSniper + Strelka + VarDict + MuSE + MSIsensor-pro run, a Manta run and a CNVkit run on a tumor/normal pair, GeneFuse on simulated reads, and VEP on the tumor/normal pair's Mutect2 calls, about 20 min, needs Docker and ../data
 pytest -m long      # Octopus on the same tumor/normal pair, about 35 min
 ```
 

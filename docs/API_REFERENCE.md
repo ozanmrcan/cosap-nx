@@ -5,7 +5,7 @@ Everything is imported from `cosap_nx`:
 ```python
 from cosap_nx import (
     FastqReader, BamReader,
-    Trimmer, Mapper, MDUP, Recalibrator, QualityController, VariantCaller, MSICaller, CNVCaller, GeneFusionCaller,
+    Trimmer, Mapper, MDUP, Recalibrator, QualityController, VariantCaller, MSICaller, CNVCaller, GeneFusionCaller, Annotator,
     Pipeline, PipelineRunner, VariantComparator,
 )
 ```
@@ -167,13 +167,24 @@ Gene fusions. `"genefuse"` (COSAP's name) runs COSAP's `genefuse -r <ref> -f <ge
 
 Default name: the reads' name, as in COSAP. Nothing reads its output.
 
+### Annotator
+
+```python
+Annotator(input_step: VariantCaller, library: str, sample_name: str = None, name: str = None)
+```
+
+Variant annotation. The argument order is COSAP's (`input_step` first). `"vep"` (COSAP's name) runs COSAP's `vep -v --fa <ref> -i <vcf> -o <tsv> --dir <cache> --dir_cache <cache> --fasta <ref> --cache --offline --tab -e --fork <cpus> --force_overwrite --show_ref_allele` with the pipeline's `vep_cache`. The input is a `VariantCaller` (its main VCF; anything else is a `TypeError`, a caller with `gvcf=True` a `ValueError`). It writes `results/annotation/vep/annotated_<name>.tsv`: VEP's tab-separated table, one row per variant and overlapping feature (transcript, regulatory region), with the consequence, gene symbol, HGVS, protein change, SIFT/PolyPhen, known variant IDs and population frequencies (`-e` is `--everything`). `sample_name` is accepted like COSAP's, VEP doesn't use it.
+
+Default name: `<input>_<library>`, as in COSAP. Nothing reads its output.
+
 ---
 
 ## Pipeline
 
 ```python
 Pipeline(ref_fasta: str = None, known_sites: List[str] = [], dbsnp: str = None, microsatellites: str = None,
-         cnvkit_annotation: str = None, cnvkit_access: str = None, genefuse_cancer_gene_list: str = None)
+         cnvkit_annotation: str = None, cnvkit_access: str = None, genefuse_cancer_gene_list: str = None,
+         vep_cache: str = None)
 ```
 
 `known_sites` are the VCFs BQSR uses (e.g. dbSNP, Mills, 1000G), each with a `.tbi` or `.idx`. Only needed with a `Recalibrator`.
@@ -185,6 +196,8 @@ Pipeline(ref_fasta: str = None, known_sites: List[str] = [], dbsnp: str = None, 
 `cnvkit_annotation` is a refFlat gene annotation (e.g. UCSC's `refFlat.txt`, COSAP's `LibraryPaths.CNVKIT_ANNOTATION`) and `cnvkit_access` the reference's accessible regions, from `cnvkit.py access <ref> -s 5000 -o <bed>` (COSAP's `LibraryPaths.CNVKIT_ACCESS`). Only needed with a `CNVCaller`.
 
 `genefuse_cancer_gene_list` is the GeneFuse gene list, a CSV of the genes to look for fusions in with their exon coordinates (e.g. GeneFuse's `genes/cancer.hg38.csv`, COSAP's `LibraryPaths.GENEFUSE_CANCER_GENE_LIST`). Only needed with a `GeneFusionCaller`.
+
+`vep_cache` is a VEP cache directory, the folder holding `homo_sapiens/<version>_<assembly>/` (COSAP's `LibraryPaths.ENSEMBL_VEP`, whose `cache/` subfolder this is). The cache version should match the container's VEP (release 116). Only needed with an `Annotator`.
 
 ### `add(step) -> Pipeline`
 
@@ -214,9 +227,13 @@ Set the refFlat annotation and the access file for CNVkit.
 
 Sets the gene list for GeneFuse.
 
+### `set_vep_cache(vep_cache) -> Pipeline`
+
+Sets the cache directory for VEP.
+
 ### `build(workdir: str, cpus: int = 4, memory: str = "8 GB") -> str`
 
-Checks the inputs, `<ref>`, `<ref>.fai` and the known sites (required if there is a `Recalibrator`) and dbSNP, the microsatellite list, the CNVkit files and the GeneFuse gene list if set, then writes `<workdir>/params.json` and returns its path. `cpus` and `memory` are used for every step. Nextflow's local executor refuses tasks that ask for more than the machine has.
+Checks the inputs, `<ref>`, `<ref>.fai` and the known sites (required if there is a `Recalibrator`) and dbSNP, the microsatellite list, the CNVkit files, the GeneFuse gene list and the VEP cache directory if set, then writes `<workdir>/params.json` and returns its path. `cpus` and `memory` are used for every step. Nextflow's local executor refuses tasks that ask for more than the machine has.
 
 ```python
 pipeline = Pipeline(ref_fasta="ref.fasta")
@@ -308,7 +325,7 @@ What `build()` writes and `nf/main.nf` reads:
 }
 ```
 
-Each stage (`trim`, `mapping`, `mdup`, `calibrate`, `quality_control`, `variant_calling`, `msi`, `cnv`, `genefusion`) maps step names to their settings. Steps refer to their inputs as `"stage/name"`. A step can also have its own `cpus` and `memory`, which override `defaults`.
+Each stage (`trim`, `mapping`, `mdup`, `calibrate`, `quality_control`, `variant_calling`, `msi`, `cnv`, `genefusion`, `annotation`) maps step names to their settings. Steps refer to their inputs as `"stage/name"`. A step can also have its own `cpus` and `memory`, which override `defaults`.
 
 ---
 

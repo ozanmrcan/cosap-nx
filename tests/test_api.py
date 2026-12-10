@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from cosap_nx import (MDUP, BamReader, CNVCaller, FastqReader, GeneFusionCaller, Mapper, MSICaller, Pipeline, QualityController,
+from cosap_nx import (MDUP, Annotator, BamReader, CNVCaller, FastqReader, GeneFusionCaller, Mapper, MSICaller, Pipeline, QualityController,
                       Recalibrator, Trimmer, VariantCaller)
 
 # build() only checks that input files exist, so empty placeholder files are enough.
@@ -12,9 +12,10 @@ from cosap_nx import (MDUP, BamReader, CNVCaller, FastqReader, GeneFusionCaller,
 def files(tmp_path):
     names = ["ref.fasta", "ref.fasta.fai", "sample.bam", "sample.bam.bai", "sample_R1.fastq.gz", "sample_R2.fastq.gz",
              "dbsnp.vcf.gz", "dbsnp.vcf.gz.tbi", "regions.bed", "sites.list", "refFlat.txt", "access.bed", "genes.csv"]
+    (tmp_path / "vep_cache").mkdir()
     for name in names:
         (tmp_path / name).touch()
-    return {name: str(tmp_path / name) for name in names}
+    return {name: str(tmp_path / name) for name in names + ["vep_cache"]}
 
 
 def fastqs(files):
@@ -235,6 +236,36 @@ def test_missing_gene_fusion_list(files, tmp_path):
     with pytest.raises(FileNotFoundError, match="GeneFuse gene list"):
         (Pipeline(ref_fasta=files["ref.fasta"], genefuse_cancer_gene_list="missing.csv")
          .add(fusion).build(workdir=str(tmp_path / "work")))
+
+
+def test_annotator(files, tmp_path):
+    # COSAP's argument order (input_step first) and default name; the cache is Pipeline-level
+    caller = VariantCaller(library="mutect2", germline=BamReader(files["sample.bam"], name="normal"),
+                           tumor=BamReader(files["sample.bam"], name="tumor"))
+    vep = Annotator(caller, "VEP")
+    path = (Pipeline(ref_fasta=files["ref.fasta"]).set_vep_cache(files["vep_cache"]).add(vep)
+            .build(workdir=str(tmp_path / "work")))
+    config = json.load(open(path))
+
+    assert config["annotation"] == {"normal_tumor_mutect2_vep": {"input": "variant_calling/normal_tumor_mutect2", "library": "vep"}}
+    assert config["variant_calling"]["normal_tumor_mutect2"]["tumor"] == "inputs/tumor"
+    assert config["references"] == {"fasta": files["ref.fasta"], "vep_cache": files["vep_cache"]}
+
+
+def test_annotator_needs_vcf(files):
+    with pytest.raises(TypeError, match="needs a VCF"):
+        Annotator(input_step=mapper(files), library="vep")
+    with pytest.raises(ValueError, match="gVCF"):
+        Annotator(input_step=VariantCaller(library="haplotypecaller", germline=mapper(files), gvcf=True), library="vep")
+
+
+def test_missing_vep_cache(files, tmp_path):
+    vep = Annotator(input_step=VariantCaller(library="deepvariant", germline=mapper(files)), library="vep")
+    with pytest.raises(FileNotFoundError, match="VEP cache directory"):
+        Pipeline(ref_fasta=files["ref.fasta"], vep_cache="missing").add(vep).build(workdir=str(tmp_path / "work"))
+    # A file is not a cache directory
+    with pytest.raises(FileNotFoundError, match="VEP cache directory"):
+        Pipeline(ref_fasta=files["ref.fasta"], vep_cache=files["genes.csv"]).add(vep).build(workdir=str(tmp_path / "work"))
 
 
 def test_recalibrator_needs_known_sites(files, tmp_path):

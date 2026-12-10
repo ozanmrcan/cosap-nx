@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Dict, List, Optional, Union
 
 # Fixed stage order, same as the workflow
-STAGES = ["trim", "mapping", "mdup", "calibrate", "quality_control", "variant_calling", "msi", "cnv", "genefusion"]
+STAGES = ["trim", "mapping", "mdup", "calibrate", "quality_control", "variant_calling", "msi", "cnv", "genefusion", "annotation"]
 
 
 @dataclass
@@ -404,7 +404,42 @@ class GeneFusionCaller:
         return {"library": self.library}
 
 
-Step = Union[Trimmer, Mapper, MDUP, Recalibrator, QualityController, VariantCaller, MSICaller, CNVCaller, GeneFusionCaller]
+@dataclass
+class Annotator:
+    """
+    Variant annotation: "vep" (Ensembl VEP, tab-separated output). Input is a VariantCaller,
+    as in COSAP (argument order too: input_step first). Needs the VEP cache on the Pipeline.
+    Nothing reads its output. Default name is "<input>_<library>", as in COSAP.
+    sample_name is accepted like COSAP's, but VEP doesn't use it (COSAP only uses it for ANNOVAR).
+    A gVCF step is refused, its reference blocks aren't variants.
+    """
+
+    input_step: VariantCaller
+    library: str
+    sample_name: Optional[str] = None
+    name: Optional[str] = None
+
+    STAGE: ClassVar[str] = "annotation"
+
+    def __post_init__(self):
+        self.library = self.library.lower()
+
+        if not isinstance(self.input_step, VariantCaller):
+            raise TypeError("Annotator needs a VCF: a VariantCaller as input_step")
+        if self.input_step.gvcf:
+            raise ValueError("Annotator can't read a gVCF, use a VariantCaller with gvcf=False")
+
+        if self.name is None:
+            self.name = f"{self.input_step.name}_{self.library}"
+
+    def _inputs(self) -> Dict[str, Any]:
+        return {"input": self.input_step}
+
+    def _config(self) -> Dict[str, Any]:
+        return {"library": self.library}
+
+
+Step = Union[Trimmer, Mapper, MDUP, Recalibrator, QualityController, VariantCaller, MSICaller, CNVCaller, GeneFusionCaller, Annotator]
 
 
 @dataclass
@@ -428,6 +463,8 @@ class Pipeline:
     like COSAP's LibraryPaths.CNVKIT_ANNOTATION and CNVKIT_ACCESS.
     genefuse_cancer_gene_list is the gene list for GeneFuse (e.g. GeneFuse's genes/cancer.hg38.csv),
     like COSAP's LibraryPaths.GENEFUSE_CANCER_GENE_LIST.
+    vep_cache is the VEP cache directory (the one holding homo_sapiens/<version>_<assembly>/),
+    like COSAP's LibraryPaths.ENSEMBL_VEP.
     """
 
     ref_fasta: Optional[str] = None
@@ -437,6 +474,7 @@ class Pipeline:
     cnvkit_annotation: Optional[str] = None
     cnvkit_access: Optional[str] = None
     genefuse_cancer_gene_list: Optional[str] = None
+    vep_cache: Optional[str] = None
     steps: List[Step] = field(default_factory=list)
 
     def add(self, step: Step) -> "Pipeline":
@@ -471,6 +509,10 @@ class Pipeline:
 
     def set_genefuse_cancer_gene_list(self, genefuse_cancer_gene_list: str) -> "Pipeline":
         self.genefuse_cancer_gene_list = genefuse_cancer_gene_list
+        return self
+
+    def set_vep_cache(self, vep_cache: str) -> "Pipeline":
+        self.vep_cache = vep_cache
         return self
 
     def build(self, workdir: str, cpus: int = 4, memory: str = "8 GB") -> str:
@@ -524,6 +566,10 @@ class Pipeline:
         if gene_list and not os.path.isfile(gene_list):
             raise FileNotFoundError(f"GeneFuse gene list not found: {gene_list}")
 
+        vep_cache = os.path.abspath(os.path.normpath(self.vep_cache)) if self.vep_cache else None
+        if vep_cache and not os.path.isdir(vep_cache):
+            raise FileNotFoundError(f"VEP cache directory not found: {vep_cache}")
+
         workdir = os.path.abspath(workdir)
         outdir = os.path.join(workdir, "results")
 
@@ -548,6 +594,8 @@ class Pipeline:
         references.update(cnvkit_refs)
         if gene_list:
             references["genefuse_cancer_gene_list"] = gene_list
+        if vep_cache:
+            references["vep_cache"] = vep_cache
 
         config = {
             "version": version("cosap-nx"),
