@@ -143,7 +143,8 @@ nextflow run nf/main.nf -params-file workdir/params.json -stub-run
 pip install -e ".[dev]"
 pytest              # API and comparator, about a second
 pytest -m stub      # workflow wiring with -stub-run, about 20 s
-pytest -m slow      # one real chr20 run and one Mutect2 + VarScan + SomaticSniper + Strelka + VarDict + MuSE + MSIsensor-pro run and one Octopus run on a tumor/normal pair, about 50 min, needs Docker and ../data
+pytest -m slow      # one real chr20 run and one Mutect2 + VarScan + SomaticSniper + Strelka + VarDict + MuSE + MSIsensor-pro run on a tumor/normal pair, about 20 min, needs Docker and ../data
+pytest -m long      # Octopus on the same tumor/normal pair, about 35 min
 ```
 
 ## Project structure

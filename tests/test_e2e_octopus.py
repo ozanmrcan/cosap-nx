@@ -1,11 +1,15 @@
 import pytest
 
 from cosap_nx import BamReader, Pipeline, PipelineRunner, VariantCaller
-from test_e2e_somatic import NORMAL, REF, TUMOR, count_records, pytestmark, score  # noqa: F401
+import test_e2e_somatic
+from test_e2e_somatic import NORMAL, REF, TUMOR, count_records, score
 
-# Octopus on the same SEQC2 tumor/normal pair as test_e2e_somatic.py. Run with: pytest -m slow
+# Octopus on the same SEQC2 tumor/normal pair as test_e2e_somatic.py. Run with: pytest -m long
 # Kept apart because it takes about 35 min: Octopus works through the 2 Mb on one core,
 # whatever --threads says.
+
+# Same skips as the somatic tests, but marked long instead of slow
+pytestmark = [pytest.mark.long] + [m for m in test_e2e_somatic.pytestmark if m.name == "skipif"]
 
 
 @pytest.fixture(scope="module")
