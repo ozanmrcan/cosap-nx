@@ -64,6 +64,6 @@ process MANTA {
     def extra = meta.normal ? ['candidateSV', 'candidateSmallIndels', 'diploidSV'] : ['candidateSV', 'candidateSmallIndels']
     """
     touch ${meta.id}.vcf.gz ${meta.id}.vcf.gz.tbi
-    for f in ${extra.join(' ')}; do touch \${f}_${meta.id}.vcf.gz; done
+    for f in ${extra.join(' ')}; do touch \${f}_${meta.id}.vcf.gz \${f}_${meta.id}.vcf.gz.tbi; done
     """
 }

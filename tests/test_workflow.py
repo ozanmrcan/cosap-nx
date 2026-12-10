@@ -174,8 +174,8 @@ def test_somatic_preprocessing_chain(tmp_path):
     }
     # Manta paired (somaticSV) and tumor-only (tumorSV), diploidSV only with a normal
     names = ["normal_bwa_tumor_bwa_manta", "tumor_bwa_manta"]
-    expected = {f"{p}{n}.vcf.gz" for n in names for p in ["", "candidateSV_", "candidateSmallIndels_"]}
-    expected |= {f"{n}.vcf.gz.tbi" for n in names} | {"diploidSV_normal_bwa_tumor_bwa_manta.vcf.gz"}
+    expected = {f"{p}{n}.vcf.gz{ext}" for n in names for p in ["", "candidateSV_", "candidateSmallIndels_"] for ext in ["", ".tbi"]}
+    expected |= {"diploidSV_normal_bwa_tumor_bwa_manta.vcf.gz", "diploidSV_normal_bwa_tumor_bwa_manta.vcf.gz.tbi"}
     assert {p.name for p in (results / "vcf" / "manta").iterdir()} == expected
     # Only the main VCF goes to variants.json
     entries = json.loads((results / "variants.json").read_text())
