@@ -68,7 +68,7 @@ More in [examples/](examples/) and the [user guide](docs/USER_GUIDE.md).
 | `MDUP(input_step, spark=True, duplicate_handling_method="delete")` | mdup | Picard MarkDuplicates, GATK MarkDuplicatesSpark |
 | `Recalibrator(input_step, bed_file=None)` | calibrate | GATK BQSR |
 | `QualityController(library, input_step, bed_file=None)` | quality_control | `mosdepth`, `qualimap` |
-| `VariantCaller(library, germline, tumor, params, gvcf, bed_file)` | variant_calling | `deepvariant`, `haplotypecaller`, `varscan_germline`, `mutect2`, `varscan`, `somaticsniper`, `strelka`, `vardict`, `muse`, `octopus` |
+| `VariantCaller(library, germline, tumor, params, gvcf, bed_file)` | variant_calling | `deepvariant`, `haplotypecaller`, `varscan_germline`, `mutect2`, `varscan`, `somaticsniper`, `strelka`, `vardict`, `muse`, `octopus`, `manta` (structural variants) |
 | `MSICaller(library, normal, tumor)` | msi | `msisensor` (MSIsensor-pro) |
 
 Any other step or tool can already be put in a pipeline and tested with `-stub-run`, which runs placeholders instead of tools. A normal run stops and tells you which tool isn't supported yet.
@@ -143,7 +143,7 @@ nextflow run nf/main.nf -params-file workdir/params.json -stub-run
 pip install -e ".[dev]"
 pytest              # API and comparator, about a second
 pytest -m stub      # workflow wiring with -stub-run, about 20 s
-pytest -m slow      # one real chr20 run and one Mutect2 + VarScan + SomaticSniper + Strelka + VarDict + MuSE + MSIsensor-pro run on a tumor/normal pair, about 20 min, needs Docker and ../data
+pytest -m slow      # one real chr20 run and one Mutect2 + VarScan + SomaticSniper + Strelka + VarDict + MuSE + MSIsensor-pro run and a Manta run on a tumor/normal pair, about 20 min, needs Docker and ../data
 pytest -m long      # Octopus on the same tumor/normal pair, about 35 min
 ```
 

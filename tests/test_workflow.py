@@ -88,6 +88,8 @@ def test_somatic_preprocessing_chain(tmp_path):
         .add(VariantCaller(library="vardict", germline=normal, tumor=tumor, bed_file=str(tmp_path / "regions.bed")))
         .add(VariantCaller(library="muse", germline=normal, tumor=tumor))
         .add(VariantCaller(library="octopus", germline=normal, tumor=tumor))
+        .add(VariantCaller(library="manta", germline=normal, tumor=tumor, bed_file=str(tmp_path / "regions.bed")))
+        .add(VariantCaller(library="manta", tumor=tumor))
         .add(VariantCaller(library="varnet", germline=normal, tumor=tumor))
         .add(QualityController(library="mosdepth", input_step=normal, bed_file=str(tmp_path / "regions.bed")))
         .add(QualityController(library="qualimap", input_step=tumor))
@@ -135,9 +137,15 @@ def test_somatic_preprocessing_chain(tmp_path):
     assert {p.name for p in (results / "vcf" / "octopus").iterdir()} == {
         f"{name}.vcf.gz", f"{name}.vcf.gz.tbi", f"all_{name}.vcf.gz"
     }
+    # Manta paired (somaticSV) and tumor-only (tumorSV), diploidSV only with a normal
+    names = ["normal_bwa_tumor_bwa_manta", "tumor_bwa_manta"]
+    expected = {f"{p}{n}.vcf.gz" for n in names for p in ["", "candidateSV_", "candidateSmallIndels_"]}
+    expected |= {f"{n}.vcf.gz.tbi" for n in names} | {"diploidSV_normal_bwa_tumor_bwa_manta.vcf.gz"}
+    assert {p.name for p in (results / "vcf" / "manta").iterdir()} == expected
     # Only the main VCF goes to variants.json
     entries = json.loads((results / "variants.json").read_text())
     assert sorted((Path(e["path"]).name, e["sample"]) for e in entries) == [
+        ("normal_bwa_tumor_bwa_manta.vcf.gz", "normal"),
         ("normal_bwa_tumor_bwa_muse.vcf.gz", "normal"),
         ("normal_bwa_tumor_bwa_mutect.vcf.gz", "normal"),
         ("normal_bwa_tumor_bwa_octopus.vcf.gz", "normal"),
@@ -146,6 +154,7 @@ def test_somatic_preprocessing_chain(tmp_path):
         ("normal_bwa_tumor_bwa_vardict.vcf.gz", "normal"),
         ("normal_bwa_tumor_bwa_varnet.vcf", "normal"),
         ("normal_bwa_tumor_bwa_varscan.vcf.gz", "normal"),
+        ("tumor_bwa_manta.vcf.gz", "tumor"),
         ("tumor_bwa_mutect2.vcf.gz", "tumor"),
     ]
     # The placeholder writes "<tool> on: <input files>", normal first
@@ -225,6 +234,17 @@ def test_vardict_needs_bed(tmp_path):
     with pytest.raises(subprocess.CalledProcessError) as error:
         stub_run(pipeline, tmp_path)
     assert "VarDict needs a bed_file" in error.value.stdout.decode()
+    assert not (tmp_path / "work" / "results" / "bam").exists()
+
+
+def test_manta_needs_tumor(tmp_path):
+    # COSAP's Manta reads the tumor only, a germline-only step stops before anything runs
+    normal = Mapper(library="bwa", input_step=reads(tmp_path, "normal"), params={"read_groups": {"SM": "normal"}})
+    pipeline = Pipeline().add(VariantCaller(library="manta", germline=normal))
+
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        stub_run(pipeline, tmp_path)
+    assert "Manta needs a tumor" in error.value.stdout.decode()
     assert not (tmp_path / "work" / "results" / "bam").exists()
 
 

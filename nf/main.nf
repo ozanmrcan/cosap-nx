@@ -7,7 +7,7 @@
  * names the step(s) it reads from as "stage/name". Stages run in a fixed order,
  * each stage can hold any number of steps.
  *
- * Tools with a real process: fastp, bwa, bwa2, bowtie2, markduplicates, bqsr, mosdepth, qualimap, deepvariant, haplotypecaller, varscan_germline, mutect2, varscan, somaticsniper, strelka, vardict, muse, octopus, msisensor.
+ * Tools with a real process: fastp, bwa, bwa2, bowtie2, markduplicates, bqsr, mosdepth, qualimap, deepvariant, haplotypecaller, varscan_germline, mutect2, varscan, somaticsniper, strelka, vardict, muse, octopus, manta, msisensor.
  * Everything else uses the placeholder STEP process and only runs with -stub-run.
  */
 
@@ -30,6 +30,7 @@ include { MUTECT2         } from './modules/mutect2'
 include { VARSCAN         } from './modules/varscan'
 include { SOMATICSNIPER   } from './modules/somaticsniper'
 include { STRELKA         } from './modules/strelka'
+include { MANTA           } from './modules/manta'
 include { VARDICT         } from './modules/vardict'
 include { MUSE            } from './modules/muse'
 include { OCTOPUS         } from './modules/octopus'
@@ -128,12 +129,12 @@ workflow {
     // Tools with a real process, per stage
     def TOOLS = [trim: ['fastp'], mapping: ['bwa', 'bwa2', 'bowtie', 'bowtie2'], mdup: ['markduplicates'], calibrate: ['bqsr'],
                  quality_control: ['mosdepth', 'qualimap'],
-                 variant_calling: ['deepvariant', 'haplotypecaller', 'varscan_germline', 'mutect', 'mutect2', 'varscan', 'varscan2', 'somaticsniper', 'strelka', 'vardict', 'vardictjava', 'muse', 'octopus'],
+                 variant_calling: ['deepvariant', 'haplotypecaller', 'varscan_germline', 'mutect', 'mutect2', 'varscan', 'varscan2', 'somaticsniper', 'strelka', 'vardict', 'vardictjava', 'muse', 'octopus', 'manta'],
                  msi: ['msisensor']]
     // Stages that write reports only: nothing can read them
     def TERMINAL = [quality_control: 'a QC step', msi: 'an MSI step']
     // Callers that call only in bed_file's regions; the others would ignore it, so it's an error for them
-    def BED_CALLERS = ['mutect', 'mutect2', 'varscan', 'varscan2', 'vardict', 'vardictjava']
+    def BED_CALLERS = ['mutect', 'mutect2', 'varscan', 'varscan2', 'vardict', 'vardictjava', 'manta']
 
     // Check the graph before running anything
     def known = params.inputs.keySet().collect { "inputs/${it}".toString() }
@@ -177,6 +178,9 @@ workflow {
             }
             if (spec.library == 'octopus' && !(spec.normal && spec.tumor)) {
                 error "${stage}/${name}: Octopus needs a normal (germline) and a tumor"
+            }
+            if (spec.library == 'manta' && !spec.tumor) {
+                error "${stage}/${name}: Manta needs a tumor"
             }
             if (spec.library == 'msisensor' && !(spec.normal && spec.tumor)) {
                 error "${stage}/${name}: MSIsensor-pro needs a normal and a tumor"
@@ -284,6 +288,7 @@ workflow {
         vardict         : meta.library in ['vardict', 'vardictjava']
         muse            : meta.library == 'muse'
         octopus         : meta.library == 'octopus'
+        manta           : meta.library == 'manta'
         other           : true
     }
     DEEPVARIANT(calling.deepvariant, fasta, ref_index)
@@ -297,6 +302,7 @@ workflow {
         .mix(VARDICT(calling.vardict.map(withBed), fasta, ref_index).vcf)
         .mix(MUSE(calling.muse, fasta, ref_index, dbsnp))
         .mix(OCTOPUS(calling.octopus, fasta, ref_index).vcf)
+        .mix(MANTA(calling.manta.map(withBed), fasta, ref_index).vcf)
         .mix(CALLING_STUB(calling.other))
     done = done.mix(asRef(called))
 

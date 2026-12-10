@@ -108,12 +108,12 @@ VariantCaller(
 
 | Argument | Description |
 |----------|-------------|
-| `library` | `"deepvariant"`, `"haplotypecaller"`, `"varscan_germline"`, `"mutect2"` (`"mutect"` also works, as in COSAP) `"varscan"` (`"varscan2"` also works), `"somaticsniper"`, `"strelka"`, `"vardict"` (`"vardictjava"` also works), `"muse"` or `"octopus"`. Others (e.g. `"varnet"`) only run with `-stub-run`. |
+| `library` | `"deepvariant"`, `"haplotypecaller"`, `"varscan_germline"`, `"mutect2"` (`"mutect"` also works, as in COSAP) `"varscan"` (`"varscan2"` also works), `"somaticsniper"`, `"strelka"`, `"vardict"` (`"vardictjava"` also works), `"muse"`, `"octopus"` or `"manta"` (structural variants). Others (e.g. `"varnet"`) only run with `-stub-run`. |
 | `germline` | The normal sample. Germline callers only use this one. |
 | `tumor` | The tumor sample, for somatic callers. |
 | `params` | DeepVariant: `model_type` (`WGS`, `WES` or `PACBIO`, default `WGS`). Mutect2: `germline_sample_name`, the SM of the normal (read from the normal BAM if not given). VarDict: `germline_sample_name` and `tumor_sample_name` (read from the BAMs if not given). Octopus: `germline_sample_name`, as for Mutect2. |
 | `gvcf` | DeepVariant writes a gVCF next to the VCF. HaplotypeCaller writes only the gVCF, as in COSAP. |
-| `bed_file` | Mutect2, VarScan somatic and VarDict only call in these regions (VarDict needs one). The other callers would ignore it (as in COSAP), so the workflow stops with an error instead. |
+| `bed_file` | Mutect2, VarScan somatic, VarDict and Manta only call in these regions (VarDict needs one). The other callers would ignore it (as in COSAP), so the workflow stops with an error instead. |
 
 VarScan (`varscan_germline`) runs COSAP's `samtools mpileup | varscan mpileup2snp`, so it calls SNPs only, never indels. Its output is a real VCF (COSAP's command leaves out `--output-vcf`); the sample column is VarScan's default `Sample1`.
 
@@ -130,6 +130,8 @@ VarDict (`vardict`) needs `germline`, `tumor` and `bed_file`. It runs COSAP's `v
 MuSE (`muse`) needs `germline`, `tumor` and the pipeline's `dbsnp`. It runs COSAP's `MuSE call` and `MuSE sump -E` (exome mode, like COSAP) with dbSNP, no bed file option. SNVs only. Its VCF in `results/vcf/muse/<name>.vcf.gz` has the PASS calls and MuSE's lower tiers (`Tier1`–`Tier5` in FILTER), so use the PASS calls for counts.
 
 Octopus (`octopus`) needs both `germline` and `tumor`. It runs COSAP's `octopus -I normal tumor --normal-sample <name>`, no bed file option. Its VCF in `results/vcf/octopus/<name>.vcf.gz` holds the records Octopus flags `SOMATIC` (INFO), with their FILTER, so use the PASS calls for counts. COSAP's step VCF is Octopus's whole output, which also has the germline calls, about 2,000 of them PASS on the test pair; it is next to it as `all_<name>.vcf.gz`. Octopus is slow: on the 2 Mb SEQC2 test slice it takes about 35 min and uses one core whatever `cpus` is.
+
+Manta (`manta`) calls structural variants and needs a `tumor`. It runs COSAP's `configManta.py` and `runWorkflow.py -m local`. COSAP always runs it tumor-only and keeps `tumorSV`; here a `germline`, when given, goes in as `--normalBam` and the step's VCF is `somaticSV` instead. Tumor-only works as in COSAP. With `bed_file` it calls only in those regions in exome mode (`--callRegions --exome`, as in COSAP); the bed is sorted, bgzipped and indexed first, which Manta requires and COSAP leaves out. The VCF is in `results/vcf/manta/<name>.vcf.gz`; Manta's other files are next to it as `candidateSV_`, `candidateSmallIndels_` and (with a normal) `diploidSV_<name>.vcf.gz`. Records are breakends and SV alleles (`<DEL>`, `<DUP:TANDEM>`, `<INS>`, `BND`), so the comparator's SNP/indel counts don't mean much for it.
 
 At least one of `germline` and `tumor` is required. Default name: the input names and the library joined, e.g. `sample_bwa_deepvariant` or `normal_bwa_tumor_bwa_mutect`.
 
