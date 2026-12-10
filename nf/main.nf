@@ -7,7 +7,7 @@
  * names the step(s) it reads from as "stage/name". Stages run in a fixed order,
  * each stage can hold any number of steps.
  *
- * Tools with a real process: fastp, bwa, bwa2, bowtie2, markduplicates, bqsr, mosdepth, qualimap, deepvariant, haplotypecaller, varscan_germline, mutect2, varscan, somaticsniper, strelka, vardict, muse, octopus, manta, msisensor.
+ * Tools with a real process: fastp, bwa, bwa2, bowtie2, markduplicates, bqsr, mosdepth, qualimap, deepvariant, haplotypecaller, varscan_germline, mutect2, varscan, somaticsniper, strelka, vardict, muse, octopus, manta, msisensor, cnvkit.
  * Everything else uses the placeholder STEP process and only runs with -stub-run.
  */
 
@@ -35,6 +35,7 @@ include { VARDICT         } from './modules/vardict'
 include { MUSE            } from './modules/muse'
 include { OCTOPUS         } from './modules/octopus'
 include { MSISENSORPRO    } from './modules/msisensorpro'
+include { CNVKIT          } from './modules/cnvkit'
 
 include { STEP as TRIM_STUB     } from './modules/step'
 include { STEP as MAPPING_STUB  } from './modules/step'
@@ -43,6 +44,7 @@ include { STEP as CALIBRATE_STUB } from './modules/step'
 include { STEP as QC_STUB       } from './modules/step'
 include { STEP as CALLING_STUB  } from './modules/step'
 include { STEP as MSI_STUB      } from './modules/step'
+include { STEP as CNV_STUB      } from './modules/step'
 include { STEP as GENEFUSION    } from './modules/step'
 
 // Inputs of a step by role: [input: 'trim/normal'] or [normal: '...', tumor: '...']
@@ -125,14 +127,14 @@ def inputFiles(name, s) {
 }
 
 workflow {
-    def STAGES = ['trim', 'mapping', 'mdup', 'calibrate', 'quality_control', 'variant_calling', 'msi', 'genefusion']
+    def STAGES = ['trim', 'mapping', 'mdup', 'calibrate', 'quality_control', 'variant_calling', 'msi', 'cnv', 'genefusion']
     // Tools with a real process, per stage
     def TOOLS = [trim: ['fastp'], mapping: ['bwa', 'bwa2', 'bowtie', 'bowtie2'], mdup: ['markduplicates'], calibrate: ['bqsr'],
                  quality_control: ['mosdepth', 'qualimap'],
                  variant_calling: ['deepvariant', 'haplotypecaller', 'varscan_germline', 'mutect', 'mutect2', 'varscan', 'varscan2', 'somaticsniper', 'strelka', 'vardict', 'vardictjava', 'muse', 'octopus', 'manta'],
-                 msi: ['msisensor']]
+                 msi: ['msisensor'], cnv: ['cnvkit']]
     // Stages that write reports only: nothing can read them
-    def TERMINAL = [quality_control: 'a QC step', msi: 'an MSI step']
+    def TERMINAL = [quality_control: 'a QC step', msi: 'an MSI step', cnv: 'a CNV step']
     // Callers that call only in bed_file's regions; the others would ignore it, so it's an error for them
     def BED_CALLERS = ['mutect', 'mutect2', 'varscan', 'varscan2', 'vardict', 'vardictjava', 'manta']
 
@@ -144,12 +146,12 @@ workflow {
         stageSteps(stage).each { name, spec ->
             stepInputs(spec).each { role, ref ->
                 if (!(ref in known)) error "${stage}/${name}: ${role} '${ref}' is not a step in this pipeline"
-                // QC and MSI write reports only, and read BAMs only
+                // QC, MSI and CNV write reports only, and read BAMs only
                 def terminal = TERMINAL.find { ref.startsWith("${it.key}/") }
                 if (terminal) error "${stage}/${name}: ${role} '${ref}' is ${terminal.value}, nothing can read its output"
                 def fastq = ref.startsWith('trim/') || (ref.startsWith('inputs/') && params.inputs[ref - 'inputs/'].type == 'fastq')
                 if (stage in TERMINAL && (fastq || ref.startsWith('variant_calling/'))) {
-                    error "${stage}/${name}: ${role} '${ref}' is not a BAM, ${stage == 'msi' ? 'MSI' : 'QC'} needs a mapping, mdup or calibrate step or a BAM input"
+                    error "${stage}/${name}: ${role} '${ref}' is not a BAM, ${[msi: 'MSI', cnv: 'CNV'][stage] ?: 'QC'} needs a mapping, mdup or calibrate step or a BAM input"
                 }
             }
             if (!workflow.stubRun && !(spec.library in (TOOLS[stage] ?: []))) {
@@ -188,6 +190,12 @@ workflow {
             if (spec.library == 'msisensor' && !params.references.microsatellites) {
                 error "${stage}/${name}: MSIsensor-pro needs a microsatellite list, add references.microsatellites"
             }
+            if (spec.library == 'cnvkit' && !(spec.normal && spec.tumor)) {
+                error "${stage}/${name}: CNVkit needs a normal and a tumor"
+            }
+            if (spec.library == 'cnvkit' && !(params.references.cnvkit_annotation && params.references.cnvkit_access)) {
+                error "${stage}/${name}: CNVkit needs an annotation and an access file, add references.cnvkit_annotation and references.cnvkit_access"
+            }
             if (stage == 'variant_calling' && spec.bed_file && spec.library in TOOLS[stage] && !(spec.library in BED_CALLERS)) {
                 error "${stage}/${name}: ${spec.library} does not support bed_file, only ${BED_CALLERS.join(', ')} do"
             }
@@ -219,6 +227,14 @@ workflow {
     // Microsatellite list for MSIsensor-pro
     def microsatellites = Channel.value(
         params.references.microsatellites ? file(params.references.microsatellites, checkIfExists: !workflow.stubRun) : []
+    )
+
+    // refFlat annotation and access regions for CNVkit
+    def cnvkit_annotation = Channel.value(
+        params.references.cnvkit_annotation ? file(params.references.cnvkit_annotation, checkIfExists: !workflow.stubRun) : []
+    )
+    def cnvkit_access = Channel.value(
+        params.references.cnvkit_access ? file(params.references.cnvkit_access, checkIfExists: !workflow.stubRun) : []
     )
 
     def done = Channel.fromList(
@@ -330,6 +346,14 @@ workflow {
     }
     MSISENSORPRO(msi.msisensor, microsatellites)
     MSI_STUB(msi.other)
+
+    // CNV reports are terminal too
+    def cnv = link('cnv', done).branch { meta, files ->
+        cnvkit: meta.library == 'cnvkit'
+        other : true
+    }
+    CNVKIT(cnv.cnvkit.map(withBed), fasta, ref_index, cnvkit_annotation, cnvkit_access)
+    CNV_STUB(cnv.other)
 
     GENEFUSION(link('genefusion', done))
 }

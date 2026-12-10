@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from cosap_nx import (MDUP, BamReader, FastqReader, Mapper, MSICaller, Pipeline, QualityController, Recalibrator, Trimmer,
+from cosap_nx import (MDUP, BamReader, CNVCaller, FastqReader, Mapper, MSICaller, Pipeline, QualityController, Recalibrator, Trimmer,
                       VariantCaller)
 
 # build() only checks that input files exist, so empty placeholder files are enough.
@@ -11,7 +11,7 @@ from cosap_nx import (MDUP, BamReader, FastqReader, Mapper, MSICaller, Pipeline,
 @pytest.fixture
 def files(tmp_path):
     names = ["ref.fasta", "ref.fasta.fai", "sample.bam", "sample.bam.bai", "sample_R1.fastq.gz", "sample_R2.fastq.gz",
-             "dbsnp.vcf.gz", "dbsnp.vcf.gz.tbi", "regions.bed", "sites.list"]
+             "dbsnp.vcf.gz", "dbsnp.vcf.gz.tbi", "regions.bed", "sites.list", "refFlat.txt", "access.bed"]
     for name in names:
         (tmp_path / name).touch()
     return {name: str(tmp_path / name) for name in names}
@@ -172,6 +172,39 @@ def test_missing_microsatellites(files, tmp_path):
                     tumor=BamReader(files["sample.bam"], name="tumor"))
     with pytest.raises(FileNotFoundError, match="Microsatellite list"):
         Pipeline(ref_fasta=files["ref.fasta"], microsatellites="missing.list").add(msi).build(workdir=str(tmp_path / "work"))
+
+
+def test_cnv_caller(files, tmp_path):
+    # Default name as in COSAP; annotation and access are Pipeline-level like COSAP's LibraryPaths
+    normal = BamReader(files["sample.bam"], name="normal")
+    tumor = Recalibrator(input_step=BamReader(files["sample.bam"], name="tumor"))
+    cnv = CNVCaller(library="CNVkit", normal=normal, tumor=tumor, bed_file=files["regions.bed"])
+    path = (Pipeline(ref_fasta=files["ref.fasta"], known_sites=[files["dbsnp.vcf.gz"]],
+                     cnvkit_annotation=files["refFlat.txt"])
+            .set_cnvkit_access(files["access.bed"]).add(cnv).build(workdir=str(tmp_path / "work")))
+    config = json.load(open(path))
+
+    assert config["cnv"] == {"normal_tumor_cnvkit": {"normal": "inputs/normal", "tumor": "calibrate/tumor",
+                                                      "library": "cnvkit", "bed_file": files["regions.bed"]}}
+    assert config["references"]["cnvkit_annotation"] == files["refFlat.txt"]
+    assert config["references"]["cnvkit_access"] == files["access.bed"]
+    assert "variant_calling" not in config
+
+
+def test_cnv_caller_needs_bams(files):
+    with pytest.raises(TypeError, match="needs BAMs"):
+        CNVCaller(library="cnvkit", normal=BamReader(files["sample.bam"]), tumor=VariantCaller(
+            library="deepvariant", germline=BamReader(files["sample.bam"])))
+
+
+def test_missing_cnvkit_files(files, tmp_path):
+    cnv = CNVCaller(library="cnvkit", normal=BamReader(files["sample.bam"], name="normal"),
+                    tumor=BamReader(files["sample.bam"], name="tumor"))
+    with pytest.raises(FileNotFoundError, match="CNVkit access file"):
+        (Pipeline(ref_fasta=files["ref.fasta"], cnvkit_annotation=files["refFlat.txt"], cnvkit_access="missing.bed")
+         .add(cnv).build(workdir=str(tmp_path / "work")))
+    with pytest.raises(FileNotFoundError, match="CNVkit annotation"):
+        Pipeline(ref_fasta=files["ref.fasta"], cnvkit_annotation="missing.txt").add(cnv).build(workdir=str(tmp_path / "work"))
 
 
 def test_recalibrator_needs_known_sites(files, tmp_path):

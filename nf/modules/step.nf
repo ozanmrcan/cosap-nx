@@ -5,7 +5,7 @@
 
 def EXTENSIONS = [
     trim: 'fastq', mapping: 'bam', mdup: 'bam', calibrate: 'bam', quality_control: 'txt',
-    variant_calling: 'vcf', msi: 'txt', genefusion: 'json'
+    variant_calling: 'vcf', msi: 'txt', cnv: 'txt', genefusion: 'json'
 ]
 
 process STEP {

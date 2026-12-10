@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Dict, List, Optional, Union
 
 # Fixed stage order, same as the workflow
-STAGES = ["trim", "mapping", "mdup", "calibrate", "quality_control", "variant_calling", "msi"]
+STAGES = ["trim", "mapping", "mdup", "calibrate", "quality_control", "variant_calling", "msi", "cnv"]
 
 
 @dataclass
@@ -330,7 +330,50 @@ class MSICaller:
         return {"library": self.library}
 
 
-Step = Union[Trimmer, Mapper, MDUP, Recalibrator, QualityController, VariantCaller, MSICaller]
+@dataclass
+class CNVCaller:
+    """
+    Copy number variation: "cnvkit" (CNVkit batch + genemetrics).
+    normal and tumor are BAM-producing steps or BamReaders, both are needed.
+    With bed_file, CNVkit uses it as the targets (hybrid capture), without it it runs in WGS mode.
+    Needs the CNVkit annotation (refFlat) and access file on the Pipeline. Nothing reads its output.
+    Default name is "<normal>_<tumor>_<library>", as in COSAP.
+    """
+
+    library: str
+    normal: Union[Mapper, MDUP, Recalibrator, BamReader]
+    tumor: Union[Mapper, MDUP, Recalibrator, BamReader]
+    name: Optional[str] = None
+    bed_file: Optional[str] = None
+
+    STAGE: ClassVar[str] = "cnv"
+
+    def __post_init__(self):
+        self.library = self.library.lower()
+
+        for step in (self.normal, self.tumor):
+            if not isinstance(step, (Mapper, MDUP, Recalibrator, BamReader)):
+                raise TypeError("CNVCaller needs BAMs: a Mapper, MDUP, Recalibrator or BamReader as normal and tumor")
+
+        if self.name is None:
+            self.name = f"{self.normal.name}_{self.tumor.name}_{self.library}"
+
+        if self.bed_file is not None:
+            self.bed_file = os.path.abspath(os.path.normpath(self.bed_file))
+            if not os.path.isfile(self.bed_file):
+                raise FileNotFoundError(f"BED file not found: {self.bed_file}")
+
+    def _inputs(self) -> Dict[str, Any]:
+        return {"normal": self.normal, "tumor": self.tumor}
+
+    def _config(self) -> Dict[str, Any]:
+        config = {"library": self.library}
+        if self.bed_file is not None:
+            config["bed_file"] = self.bed_file
+        return config
+
+
+Step = Union[Trimmer, Mapper, MDUP, Recalibrator, QualityController, VariantCaller, MSICaller, CNVCaller]
 
 
 @dataclass
@@ -350,12 +393,16 @@ class Pipeline:
     dbsnp is the bgzipped dbSNP VCF (with a .tbi) for MuSE, like COSAP's LibraryPaths.DBSNP.
     microsatellites is the site list for MSIsensor-pro (from msisensor-pro scan on the reference),
     like COSAP's LibraryPaths.MSISENSOR_MICROSATELLITES.
+    cnvkit_annotation (a refFlat file) and cnvkit_access (from cnvkit.py access) are for CNVkit,
+    like COSAP's LibraryPaths.CNVKIT_ANNOTATION and CNVKIT_ACCESS.
     """
 
     ref_fasta: Optional[str] = None
     known_sites: List[str] = field(default_factory=list)
     dbsnp: Optional[str] = None
     microsatellites: Optional[str] = None
+    cnvkit_annotation: Optional[str] = None
+    cnvkit_access: Optional[str] = None
     steps: List[Step] = field(default_factory=list)
 
     def add(self, step: Step) -> "Pipeline":
@@ -378,6 +425,14 @@ class Pipeline:
 
     def set_microsatellites(self, microsatellites: str) -> "Pipeline":
         self.microsatellites = microsatellites
+        return self
+
+    def set_cnvkit_annotation(self, cnvkit_annotation: str) -> "Pipeline":
+        self.cnvkit_annotation = cnvkit_annotation
+        return self
+
+    def set_cnvkit_access(self, cnvkit_access: str) -> "Pipeline":
+        self.cnvkit_access = cnvkit_access
         return self
 
     def build(self, workdir: str, cpus: int = 4, memory: str = "8 GB") -> str:
@@ -417,6 +472,15 @@ class Pipeline:
         if microsatellites and not os.path.isfile(microsatellites):
             raise FileNotFoundError(f"Microsatellite list not found: {microsatellites}")
 
+        cnvkit_refs = {}
+        for key, label in [("cnvkit_annotation", "CNVkit annotation"), ("cnvkit_access", "CNVkit access file")]:
+            path = getattr(self, key)
+            if path:
+                path = os.path.abspath(os.path.normpath(path))
+                if not os.path.isfile(path):
+                    raise FileNotFoundError(f"{label} not found: {path}")
+                cnvkit_refs[key] = path
+
         workdir = os.path.abspath(workdir)
         outdir = os.path.join(workdir, "results")
 
@@ -438,6 +502,7 @@ class Pipeline:
             references["dbsnp"] = dbsnp
         if microsatellites:
             references["microsatellites"] = microsatellites
+        references.update(cnvkit_refs)
 
         config = {
             "version": version("cosap-nx"),

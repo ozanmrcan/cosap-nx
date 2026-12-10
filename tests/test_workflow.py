@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from cosap_nx import MDUP, FastqReader, Mapper, MSICaller, Pipeline, QualityController, Recalibrator, Trimmer, VariantCaller
+from cosap_nx import MDUP, CNVCaller, FastqReader, Mapper, MSICaller, Pipeline, QualityController, Recalibrator, Trimmer, VariantCaller
 
 # Runs nf/main.nf with -stub-run: no tools or containers, only checks that
 # every step runs and gets the right inputs. Run with: pytest -m stub
@@ -18,17 +18,21 @@ pytestmark = [
 ]
 
 
-def stub_run(pipeline, tmp_path, dbsnp=True, microsatellites=True):
+def stub_run(pipeline, tmp_path, dbsnp=True, microsatellites=True, cnvkit=True):
     (tmp_path / "ref.fasta").touch()
     (tmp_path / "ref.fasta.fai").touch()
     (tmp_path / "sites.vcf.gz").touch()
     (tmp_path / "sites.vcf.gz.tbi").touch()
     (tmp_path / "microsatellites.list").touch()
+    (tmp_path / "refFlat.txt").touch()
+    (tmp_path / "access.bed").touch()
     pipeline.set_reference(str(tmp_path / "ref.fasta")).set_known_sites([str(tmp_path / "sites.vcf.gz")])
     if dbsnp:
         pipeline.set_dbsnp(str(tmp_path / "sites.vcf.gz"))
     if microsatellites:
         pipeline.set_microsatellites(str(tmp_path / "microsatellites.list"))
+    if cnvkit:
+        pipeline.set_cnvkit_annotation(str(tmp_path / "refFlat.txt")).set_cnvkit_access(str(tmp_path / "access.bed"))
     params = pipeline.build(workdir=str(tmp_path / "work"), cpus=1, memory="1 GB")
     cmd = ["nextflow", "run", str(MAIN_NF), "-params-file", params, "-stub-run"]
     subprocess.run(cmd, cwd=tmp_path / "work", check=True, capture_output=True)
@@ -95,6 +99,8 @@ def test_somatic_preprocessing_chain(tmp_path):
         .add(QualityController(library="qualimap", input_step=tumor))
         .add(QualityController(library="bamstats", input_step=tumor, name="tumor_bamstats"))
         .add(MSICaller(library="msisensor", normal=normal, tumor=tumor))
+        .add(CNVCaller(library="cnvkit", normal=normal, tumor=tumor))
+        .add(CNVCaller(library="cnvkit", normal=normal, tumor=tumor, bed_file=str(tmp_path / "regions.bed"), name="targeted"))
     )
     results = stub_run(pipeline, tmp_path)
 
@@ -112,6 +118,10 @@ def test_somatic_preprocessing_chain(tmp_path):
     assert {p.name for p in (results / "msi" / "msisensor").iterdir()} == {
         name, f"{name}_all", f"{name}_dis", f"{name}_unstable"
     }
+    # CNVkit gene metrics like COSAP's cnv_<name>.txt, batch's files in <name>/
+    names = ["normal_bwa_tumor_bwa_cnvkit", "targeted"]
+    assert {p.name for p in (results / "cnv" / "cnvkit").iterdir()} == {f"cnv_{n}.txt" for n in names} | set(names)
+    assert (results / "cnv" / "cnvkit" / "targeted" / "reference.cnn").exists()
     # mutect and mutect2 are the same tool, paired and tumor-only
     names = ["normal_bwa_tumor_bwa_mutect", "tumor_bwa_mutect2"]
     prefixes = ["", "unfiltered_", "snp_", "indel_", "other_variants_"]
@@ -185,6 +195,10 @@ def test_needs_normal(tmp_path, library, tool):
     ("msi", "sample_bwa_tumor_bwa_msisensor", "tumor", "inputs/sample", "'inputs/sample' is not a BAM, MSI needs"),
     ("variant_calling", "sample_bwa_deepvariant", "normal", "msi/sample_bwa_tumor_bwa_msisensor", "is an MSI step, nothing can read"),
     ("msi", "sample_bwa_tumor_bwa_msisensor", "normal", None, "MSIsensor-pro needs a normal and a tumor"),
+    ("cnv", "sample_bwa_tumor_bwa_cnvkit", "tumor", "inputs/sample", "'inputs/sample' is not a BAM, CNV needs"),
+    ("cnv", "sample_bwa_tumor_bwa_cnvkit", "normal", "variant_calling/sample_bwa_deepvariant", "is not a BAM, CNV needs"),
+    ("variant_calling", "sample_bwa_deepvariant", "normal", "cnv/sample_bwa_tumor_bwa_cnvkit", "is a CNV step, nothing can read"),
+    ("cnv", "sample_bwa_tumor_bwa_cnvkit", "normal", None, "CNVkit needs a normal and a tumor"),
 ])
 def test_report_graph_checks(tmp_path, stage, step, role, ref, message):
     # The API can't build these, a hand-written params.json can
@@ -196,11 +210,12 @@ def test_report_graph_checks(tmp_path, stage, step, role, ref, message):
         .add(VariantCaller(library="deepvariant", germline=sample))
         .add(QualityController(library="qualimap", input_step=sample, name="sample"))
         .add(MSICaller(library="msisensor", normal=sample, tumor=tumor))
+        .add(CNVCaller(library="cnvkit", normal=sample, tumor=tumor))
     )
-    (tmp_path / "ref.fasta").touch()
-    (tmp_path / "ref.fasta.fai").touch()
-    (tmp_path / "microsatellites.list").touch()
+    for f in ["ref.fasta", "ref.fasta.fai", "microsatellites.list", "refFlat.txt", "access.bed"]:
+        (tmp_path / f).touch()
     pipeline.set_reference(str(tmp_path / "ref.fasta")).set_microsatellites(str(tmp_path / "microsatellites.list"))
+    pipeline.set_cnvkit_annotation(str(tmp_path / "refFlat.txt")).set_cnvkit_access(str(tmp_path / "access.bed"))
     params = Path(pipeline.build(workdir=str(tmp_path / "work")))
     config = json.loads(params.read_text())
     config[stage][step][role] = ref
@@ -269,4 +284,22 @@ def test_msisensor_needs_microsatellites(tmp_path):
     with pytest.raises(subprocess.CalledProcessError) as error:
         stub_run(pipeline, tmp_path, microsatellites=False)
     assert "MSIsensor-pro needs a microsatellite list" in error.value.stdout.decode()
+    assert not (tmp_path / "work" / "results" / "bam").exists()
+
+
+@pytest.mark.parametrize("missing", ["annotation", "access"])
+def test_cnvkit_needs_references(tmp_path, missing):
+    # The refFlat annotation and the access file are set on the pipeline, like COSAP's LibraryPaths
+    normal = Mapper(library="bwa", input_step=reads(tmp_path, "normal"), params={"read_groups": {"SM": "normal"}})
+    tumor = Mapper(library="bwa", input_step=reads(tmp_path, "tumor"), params={"read_groups": {"SM": "tumor"}})
+    pipeline = Pipeline().add(CNVCaller(library="cnvkit", normal=normal, tumor=tumor))
+    (tmp_path / "other.bed").touch()
+    if missing == "annotation":
+        pipeline.set_cnvkit_access(str(tmp_path / "other.bed"))
+    else:
+        pipeline.set_cnvkit_annotation(str(tmp_path / "other.bed"))
+
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        stub_run(pipeline, tmp_path, cnvkit=False)
+    assert "CNVkit needs an annotation and an access file" in error.value.stdout.decode()
     assert not (tmp_path / "work" / "results" / "bam").exists()

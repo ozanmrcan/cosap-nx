@@ -12,7 +12,7 @@ your script  →  params.json  →  nextflow run nf/main.nf  →  tools in conta
 
 1. In Python you create steps. Each step points at the step(s) it reads from, like in COSAP.
 2. `Pipeline.build()` follows those links back to the inputs and writes `params.json`, which lists every step by stage.
-3. `PipelineRunner.run_pipeline()` runs Nextflow on that file. Stages run in a fixed order (trim → mapping → mdup → calibrate → quality_control → variant_calling → msi), and each stage can hold any number of steps.
+3. `PipelineRunner.run_pipeline()` runs Nextflow on that file. Stages run in a fixed order (trim → mapping → mdup → calibrate → quality_control → variant_calling → msi → cnv), and each stage can hold any number of steps.
 
 Python doesn't know which tools exist. The workflow checks that before running anything and stops with a clear error if a tool isn't supported yet.
 
@@ -169,6 +169,19 @@ pipeline.add(MSICaller(library="msisensor", normal=BamReader("normal.bam"), tumo
 
 `results/msi/msisensor/msi_<step>.txt` has the number of sites with enough coverage, how many are unstable, and their percentage (the MSI score). As with QC, no other step can read it.
 
+### Copy number
+
+`CNVCaller` runs CNVkit on a tumor/normal pair: `cnvkit.py batch`, then `cnvkit.py genemetrics` on the tumor's bin ratios. It needs a refFlat gene annotation (e.g. UCSC's `refFlat.txt`) and the reference's accessible regions, made once with `cnvkit.py access ref.fasta -s 5000 -o access-5kb.bed`:
+
+```python
+from cosap_nx import CNVCaller
+
+pipeline = Pipeline(ref_fasta="/refs/ref.fasta", cnvkit_annotation="/refs/refFlat.txt", cnvkit_access="/refs/access-5kb.bed")
+pipeline.add(CNVCaller(library="cnvkit", normal=BamReader("normal.bam"), tumor=BamReader("tumor.bam"), bed_file="targets.bed"))
+```
+
+With `bed_file` (an exome or panel's targets) CNVkit runs in its default hybrid mode; without one it runs `--method wgs`. `results/cnv/cnvkit/cnv_<step>.txt` lists the genes with a copy number change (gene, log2 ratio, depth, number of bins). `results/cnv/cnvkit/<step>/` has batch's files: bin ratios (`.cnr`), segments (`.cns`, `.call.cns`), coverages and the pooled reference (`reference.cnn`). As with QC and MSI, no other step can read them.
+
 ---
 
 ## Comparing results
@@ -222,6 +235,7 @@ analysis/
     bamqc/mosdepth/          coverage summary and distribution
     bamqc/qualimap/<step>/   qualimap HTML report and genome_results.txt
     msi/msisensor/           MSI score, with the per-site files
+    cnv/cnvkit/              gene metrics, with batch's files in <step>/
     vcf/<caller>/
     variants.json            every VCF with mapper, caller and sample
     comparison/<sample>/     with compare=True
