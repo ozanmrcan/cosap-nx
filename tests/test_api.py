@@ -154,12 +154,12 @@ def test_msi_caller(files, tmp_path):
     normal = BamReader(files["sample.bam"], name="normal")
     tumor = MDUP(input_step=BamReader(files["sample.bam"], name="tumor"))
     msi = MSICaller(library="MSIsensor", normal=normal, tumor=tumor)
-    path = (Pipeline(ref_fasta=files["ref.fasta"]).set_microsatellites(files["sites.list"]).add(msi)
+    path = (Pipeline(ref_fasta=files["ref.fasta"]).set_msisensor_microsatellites(files["sites.list"]).add(msi)
             .build(workdir=str(tmp_path / "work")))
     config = json.load(open(path))
 
     assert config["msi"] == {"normal_tumor_msisensor": {"normal": "inputs/normal", "tumor": "mdup/tumor", "library": "msisensor"}}
-    assert config["references"] == {"fasta": files["ref.fasta"], "microsatellites": files["sites.list"]}
+    assert config["references"] == {"fasta": files["ref.fasta"], "msisensor_microsatellites": files["sites.list"]}
     assert "variant_calling" not in config
 
 
@@ -172,7 +172,7 @@ def test_missing_microsatellites(files, tmp_path):
     msi = MSICaller(library="msisensor", normal=BamReader(files["sample.bam"], name="normal"),
                     tumor=BamReader(files["sample.bam"], name="tumor"))
     with pytest.raises(FileNotFoundError, match="Microsatellite list"):
-        Pipeline(ref_fasta=files["ref.fasta"], microsatellites="missing.list").add(msi).build(workdir=str(tmp_path / "work"))
+        Pipeline(ref_fasta=files["ref.fasta"], msisensor_microsatellites="missing.list").add(msi).build(workdir=str(tmp_path / "work"))
 
 
 def test_cnv_caller(files, tmp_path):
@@ -242,7 +242,7 @@ def test_annotator(files, tmp_path):
     # COSAP's argument order (input_step first) and default name; the cache is Pipeline-level
     caller = VariantCaller(library="mutect2", germline=BamReader(files["sample.bam"], name="normal"),
                            tumor=BamReader(files["sample.bam"], name="tumor"))
-    vep = Annotator(caller, "VEP")
+    vep = Annotator("VEP", caller)
     path = (Pipeline(ref_fasta=files["ref.fasta"]).set_vep_cache(files["vep_cache"]).add(vep)
             .build(workdir=str(tmp_path / "work")))
     config = json.load(open(path))

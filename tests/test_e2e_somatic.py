@@ -41,7 +41,7 @@ def results(tmp_path_factory):
     tumor = BamReader(str(TUMOR), name="seqc2_tumor")
 
     pipeline = (
-        Pipeline(ref_fasta=str(REF), dbsnp=str(DBSNP), microsatellites=str(MICROSATELLITES))
+        Pipeline(ref_fasta=str(REF), dbsnp=str(DBSNP), msisensor_microsatellites=str(MICROSATELLITES))
         .add(VariantCaller(library="mutect2", germline=normal, tumor=tumor))
         .add(VariantCaller(library="mutect2", tumor=tumor))
         .add(VariantCaller(library="mutect2", germline=normal, tumor=tumor, bed_file=str(HC_BED), name="paired_bed"))

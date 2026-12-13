@@ -1,7 +1,7 @@
 /*
  * MSI with MSIsensor-pro (COSAP's msisensor), same command as COSAP's MSISensorPro:
  * msisensor-pro msi on normal + tumor with the microsatellite list.
- * Needs a normal and references.microsatellites (from msisensor-pro scan on the reference).
+ * Needs a normal and references.msisensor_microsatellites (from msisensor-pro scan on the reference).
  * msi_<name>.txt is the summary (sites, unstable sites, %), like COSAP's output;
  * msisensor-pro writes _all, _dis and _unstable next to it.
  */

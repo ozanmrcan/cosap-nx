@@ -19,7 +19,7 @@ pytestmark = [
 ]
 
 
-def stub_run(pipeline, tmp_path, dbsnp=True, microsatellites=True, cnvkit=True, genefuse=True, vep_cache=True):
+def stub_run(pipeline, tmp_path, dbsnp=True, msisensor_microsatellites=True, cnvkit=True, genefuse=True, vep_cache=True):
     (tmp_path / "ref.fasta").touch()
     (tmp_path / "ref.fasta.fai").touch()
     (tmp_path / "sites.vcf.gz").touch()
@@ -32,8 +32,8 @@ def stub_run(pipeline, tmp_path, dbsnp=True, microsatellites=True, cnvkit=True, 
     pipeline.set_reference(str(tmp_path / "ref.fasta")).set_known_sites([str(tmp_path / "sites.vcf.gz")])
     if dbsnp:
         pipeline.set_dbsnp(str(tmp_path / "sites.vcf.gz"))
-    if microsatellites:
-        pipeline.set_microsatellites(str(tmp_path / "microsatellites.list"))
+    if msisensor_microsatellites:
+        pipeline.set_msisensor_microsatellites(str(tmp_path / "microsatellites.list"))
     if cnvkit:
         pipeline.set_cnvkit_annotation(str(tmp_path / "refFlat.txt")).set_cnvkit_access(str(tmp_path / "access.bed"))
     if genefuse:
@@ -112,9 +112,9 @@ def test_somatic_preprocessing_chain(tmp_path):
     )
     # VEP on two callers' VCFs, and the placeholder annotator on one
     calls = {s.name: s for s in pipeline.steps if isinstance(s, VariantCaller)}
-    pipeline.add(Annotator(calls["normal_bwa_tumor_bwa_mutect"], "vep"))
-    pipeline.add(Annotator(calls["normal_bwa_tumor_bwa_strelka"], "vep"))
-    pipeline.add(Annotator(calls["normal_bwa_tumor_bwa_mutect"], "annovar"))
+    pipeline.add(Annotator("vep", calls["normal_bwa_tumor_bwa_mutect"]))
+    pipeline.add(Annotator("vep", calls["normal_bwa_tumor_bwa_strelka"]))
+    pipeline.add(Annotator("annovar", calls["normal_bwa_tumor_bwa_mutect"]))
     results = stub_run(pipeline, tmp_path)
 
     assert (results / "fastq" / "fastp" / "trimmed_normal_1.fastq.gz").exists()
@@ -247,12 +247,12 @@ def test_report_graph_checks(tmp_path, stage, step, role, ref, message):
         .add(GeneFusionCaller(library="genefuse", input_step=reads(tmp_path, "sample")))
         .add(Trimmer(input_step=reads(tmp_path, "tumor")))
     )
-    pipeline.add(Annotator(next(s for s in pipeline.steps if isinstance(s, VariantCaller)), "vep"))
+    pipeline.add(Annotator("vep", next(s for s in pipeline.steps if isinstance(s, VariantCaller))))
     for f in ["ref.fasta", "ref.fasta.fai", "microsatellites.list", "refFlat.txt", "access.bed", "genes.csv"]:
         (tmp_path / f).touch()
     (tmp_path / "vep_cache").mkdir()
     pipeline.set_vep_cache(str(tmp_path / "vep_cache"))
-    pipeline.set_reference(str(tmp_path / "ref.fasta")).set_microsatellites(str(tmp_path / "microsatellites.list"))
+    pipeline.set_reference(str(tmp_path / "ref.fasta")).set_msisensor_microsatellites(str(tmp_path / "microsatellites.list"))
     pipeline.set_cnvkit_annotation(str(tmp_path / "refFlat.txt")).set_cnvkit_access(str(tmp_path / "access.bed"))
     pipeline.set_genefuse_cancer_gene_list(str(tmp_path / "genes.csv"))
     params = Path(pipeline.build(workdir=str(tmp_path / "work")))
@@ -321,7 +321,7 @@ def test_msisensor_needs_microsatellites(tmp_path):
     pipeline = Pipeline().add(MSICaller(library="msisensor", normal=normal, tumor=tumor))
 
     with pytest.raises(subprocess.CalledProcessError) as error:
-        stub_run(pipeline, tmp_path, microsatellites=False)
+        stub_run(pipeline, tmp_path, msisensor_microsatellites=False)
     assert "MSIsensor-pro needs a microsatellite list" in error.value.stdout.decode()
     assert not (tmp_path / "work" / "results" / "bam").exists()
 
@@ -357,7 +357,7 @@ def test_genefuse_needs_gene_list(tmp_path):
 def test_vep_needs_cache(tmp_path):
     # Like COSAP's LibraryPaths.ENSEMBL_VEP, the cache directory is set on the pipeline
     sample = Mapper(library="bwa", input_step=reads(tmp_path, "sample"), params={"read_groups": {"SM": "sample"}})
-    pipeline = Pipeline().add(Annotator(VariantCaller(library="deepvariant", germline=sample), "vep"))
+    pipeline = Pipeline().add(Annotator("vep", VariantCaller(library="deepvariant", germline=sample)))
 
     with pytest.raises(subprocess.CalledProcessError) as error:
         stub_run(pipeline, tmp_path, vep_cache=False)

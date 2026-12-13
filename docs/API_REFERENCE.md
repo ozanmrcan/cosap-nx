@@ -143,7 +143,7 @@ At least one of `germline` and `tumor` is required. Default name: the input name
 MSICaller(library: str, normal: Union[Mapper, MDUP, Recalibrator, BamReader], tumor: Union[Mapper, MDUP, Recalibrator, BamReader], name: str = None)
 ```
 
-Microsatellite instability. `"msisensor"` (COSAP's name) runs COSAP's `msisensor-pro msi -d <list> -n normal -t tumor` with the pipeline's `microsatellites`. Both `normal` and `tumor` are required. It writes `results/msi/msisensor/msi_<name>.txt`, the summary (sites with enough coverage, unstable sites, and their percentage, the MSI score), and msisensor-pro's `_all` (every site), `_dis` (read length distributions) and `_unstable` files next to it.
+Microsatellite instability. `"msisensor"` (COSAP's name) runs COSAP's `msisensor-pro msi -d <list> -n normal -t tumor` with the pipeline's `msisensor_microsatellites`. Both `normal` and `tumor` are required. It writes `results/msi/msisensor/msi_<name>.txt`, the summary (sites with enough coverage, unstable sites, and their percentage, the MSI score), and msisensor-pro's `_all` (every site), `_dis` (read length distributions) and `_unstable` files next to it.
 
 Default name: `<normal>_<tumor>_<library>`, as in COSAP. Nothing reads its output.
 
@@ -170,7 +170,7 @@ Default name: the reads' name, as in COSAP. Nothing reads its output.
 ### Annotator
 
 ```python
-Annotator(input_step: VariantCaller, library: str, sample_name: str = None, name: str = None)
+Annotator(library: str, input_step: VariantCaller, sample_name: str = None, name: str = None)
 ```
 
 Variant annotation. The argument order is COSAP's (`input_step` first). `"vep"` (COSAP's name) runs COSAP's `vep -v --fa <ref> -i <vcf> -o <tsv> --dir <cache> --dir_cache <cache> --fasta <ref> --cache --offline --tab -e --fork <cpus> --force_overwrite --show_ref_allele` with the pipeline's `vep_cache`. The input is a `VariantCaller` (its main VCF; anything else is a `TypeError`, a caller with `gvcf=True` a `ValueError`). It writes `results/annotation/vep/annotated_<name>.tsv`: VEP's tab-separated table, one row per variant and overlapping feature (transcript, regulatory region), with the consequence, gene symbol, HGVS, protein change, SIFT/PolyPhen, known variant IDs and population frequencies (`-e` is `--everything`). `sample_name` is accepted like COSAP's, VEP doesn't use it.
@@ -182,7 +182,7 @@ Default name: `<input>_<library>`, as in COSAP. Nothing reads its output.
 ## Pipeline
 
 ```python
-Pipeline(ref_fasta: str = None, known_sites: List[str] = [], dbsnp: str = None, microsatellites: str = None,
+Pipeline(ref_fasta: str = None, known_sites: List[str] = [], dbsnp: str = None, msisensor_microsatellites: str = None,
          cnvkit_annotation: str = None, cnvkit_access: str = None, genefuse_cancer_gene_list: str = None,
          vep_cache: str = None)
 ```
@@ -191,7 +191,7 @@ Pipeline(ref_fasta: str = None, known_sites: List[str] = [], dbsnp: str = None, 
 
 `dbsnp` is a bgzipped dbSNP VCF with a `.tbi` (COSAP's `LibraryPaths.DBSNP`). Only needed with MuSE.
 
-`microsatellites` is the microsatellite list of the reference, from `msisensor-pro scan -d <ref> -o <list>` (COSAP's `LibraryPaths.MSISENSOR_MICROSATELLITES`). Only needed with an `MSICaller`.
+`msisensor_microsatellites` is the microsatellite list of the reference, from `msisensor-pro scan -d <ref> -o <list>` (COSAP's `LibraryPaths.MSISENSOR_MICROSATELLITES`). Only needed with an `MSICaller`.
 
 `cnvkit_annotation` is a refFlat gene annotation (e.g. UCSC's `refFlat.txt`, COSAP's `LibraryPaths.CNVKIT_ANNOTATION`) and `cnvkit_access` the reference's accessible regions, from `cnvkit.py access <ref> -s 5000 -o <bed>` (COSAP's `LibraryPaths.CNVKIT_ACCESS`). Only needed with a `CNVCaller`.
 
@@ -215,7 +215,7 @@ Sets the known sites VCFs for BQSR.
 
 Sets the dbSNP VCF for MuSE.
 
-### `set_microsatellites(microsatellites) -> Pipeline`
+### `set_msisensor_microsatellites(microsatellites) -> Pipeline`
 
 Sets the microsatellite list for MSIsensor-pro.
 

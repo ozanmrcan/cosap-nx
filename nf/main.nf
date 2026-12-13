@@ -199,8 +199,8 @@ workflow {
             if (spec.library == 'msisensor' && !(spec.normal && spec.tumor)) {
                 error "${stage}/${name}: MSIsensor-pro needs a normal and a tumor"
             }
-            if (spec.library == 'msisensor' && !params.references.microsatellites) {
-                error "${stage}/${name}: MSIsensor-pro needs a microsatellite list, add references.microsatellites"
+            if (spec.library == 'msisensor' && !params.references.msisensor_microsatellites) {
+                error "${stage}/${name}: MSIsensor-pro needs a microsatellite list, add references.msisensor_microsatellites"
             }
             if (spec.library == 'cnvkit' && !(spec.normal && spec.tumor)) {
                 error "${stage}/${name}: CNVkit needs a normal and a tumor"
@@ -244,7 +244,7 @@ workflow {
 
     // Microsatellite list for MSIsensor-pro
     def microsatellites = Channel.value(
-        params.references.microsatellites ? file(params.references.microsatellites, checkIfExists: !workflow.stubRun) : []
+        params.references.msisensor_microsatellites ? file(params.references.msisensor_microsatellites, checkIfExists: !workflow.stubRun) : []
     )
 
     // refFlat annotation and access regions for CNVkit

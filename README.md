@@ -72,7 +72,7 @@ More in [examples/](examples/) and the [user guide](docs/USER_GUIDE.md).
 | `MSICaller(library, normal, tumor)` | msi | `msisensor` (MSIsensor-pro) |
 | `CNVCaller(library, normal, tumor, bed_file=None)` | cnv | `cnvkit` (CNVkit) |
 | `GeneFusionCaller(library, input_step)` | genefusion | `genefuse` (GeneFuse, on a FASTQ pair) |
-| `Annotator(input_step, library)` | annotation | `vep` (Ensembl VEP, on a caller's VCF) |
+| `Annotator(library, input_step)` | annotation | `vep` (Ensembl VEP, on a caller's VCF) |
 
 Any other step or tool can already be put in a pipeline and tested with `-stub-run`, which runs placeholders instead of tools. A normal run stops and tells you which tool isn't supported yet.
 
@@ -140,7 +140,7 @@ nextflow run nf/main.nf -params-file workdir/params.json -stub-run
 - `haplotypecaller`, `mutect2`: a sequence dictionary (`<ref>.dict` or `<base>.dict`).
 - `Recalibrator`: known sites VCFs (e.g. dbSNP, Mills, 1000G) with a `.tbi` or `.idx`, given as `Pipeline(known_sites=[...])`.
 - `muse`: a bgzipped dbSNP VCF with a `.tbi`, given as `Pipeline(dbsnp=...)`.
-- `msisensor`: a microsatellite list of the reference (`msisensor-pro scan -d <ref> -o <list>`), given as `Pipeline(microsatellites=...)`.
+- `msisensor`: a microsatellite list of the reference (`msisensor-pro scan -d <ref> -o <list>`), given as `Pipeline(msisensor_microsatellites=...)`.
 - `cnvkit`: a refFlat gene annotation (e.g. UCSC's `refFlat.txt`) and an access file (`cnvkit.py access <ref> -s 5000 -o <bed>`), given as `Pipeline(cnvkit_annotation=..., cnvkit_access=...)`.
 - `genefuse`: a GeneFuse gene list (e.g. GeneFuse's `genes/cancer.hg38.csv`), given as `Pipeline(genefuse_cancer_gene_list=...)`.
 - `vep`: a VEP cache directory (the folder holding `homo_sapiens/<version>_GRCh38/`, from Ensembl's indexed cache tarball), given as `Pipeline(vep_cache=...)`.

@@ -163,7 +163,7 @@ As in COSAP, a QC step takes its input's name, so the second one on the same BAM
 ```python
 from cosap_nx import MSICaller
 
-pipeline = Pipeline(ref_fasta="/refs/ref.fasta", microsatellites="/refs/ref.list")
+pipeline = Pipeline(ref_fasta="/refs/ref.fasta", msisensor_microsatellites="/refs/ref.list")
 pipeline.add(MSICaller(library="msisensor", normal=BamReader("normal.bam"), tumor=BamReader("tumor.bam")))
 ```
 

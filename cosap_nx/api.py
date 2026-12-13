@@ -408,14 +408,14 @@ class GeneFusionCaller:
 class Annotator:
     """
     Variant annotation: "vep" (Ensembl VEP, tab-separated output). Input is a VariantCaller,
-    as in COSAP (argument order too: input_step first). Needs the VEP cache on the Pipeline.
+    as in COSAP (but library first, like the other steps). Needs the VEP cache on the Pipeline.
     Nothing reads its output. Default name is "<input>_<library>", as in COSAP.
     sample_name is accepted like COSAP's, but VEP doesn't use it (COSAP only uses it for ANNOVAR).
     A gVCF step is refused, its reference blocks aren't variants.
     """
 
-    input_step: VariantCaller
     library: str
+    input_step: VariantCaller
     sample_name: Optional[str] = None
     name: Optional[str] = None
 
@@ -470,7 +470,7 @@ class Pipeline:
     ref_fasta: Optional[str] = None
     known_sites: List[str] = field(default_factory=list)
     dbsnp: Optional[str] = None
-    microsatellites: Optional[str] = None
+    msisensor_microsatellites: Optional[str] = None
     cnvkit_annotation: Optional[str] = None
     cnvkit_access: Optional[str] = None
     genefuse_cancer_gene_list: Optional[str] = None
@@ -495,8 +495,8 @@ class Pipeline:
         self.dbsnp = dbsnp
         return self
 
-    def set_microsatellites(self, microsatellites: str) -> "Pipeline":
-        self.microsatellites = microsatellites
+    def set_msisensor_microsatellites(self, microsatellites: str) -> "Pipeline":
+        self.msisensor_microsatellites = microsatellites
         return self
 
     def set_cnvkit_annotation(self, cnvkit_annotation: str) -> "Pipeline":
@@ -548,7 +548,7 @@ class Pipeline:
             if not os.path.isfile(dbsnp + ".tbi"):
                 raise FileNotFoundError(f"dbSNP index not found. Expected: {dbsnp}.tbi")
 
-        microsatellites = os.path.abspath(os.path.normpath(self.microsatellites)) if self.microsatellites else None
+        microsatellites = os.path.abspath(os.path.normpath(self.msisensor_microsatellites)) if self.msisensor_microsatellites else None
         if microsatellites and not os.path.isfile(microsatellites):
             raise FileNotFoundError(f"Microsatellite list not found: {microsatellites}")
 
@@ -590,7 +590,7 @@ class Pipeline:
         if dbsnp:
             references["dbsnp"] = dbsnp
         if microsatellites:
-            references["microsatellites"] = microsatellites
+            references["msisensor_microsatellites"] = microsatellites
         references.update(cnvkit_refs)
         if gene_list:
             references["genefuse_cancer_gene_list"] = gene_list
