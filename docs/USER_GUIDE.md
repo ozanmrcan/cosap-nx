@@ -270,9 +270,9 @@ analysis/
     variants.json            every VCF with mapper, caller and sample
     comparison/<sample>/     with compare=True
     logs/
-      trace.txt              one line per task, with time, CPU and memory
-      report.html
-      timeline.html
+      trace_<time>.txt       one line per task, with time, CPU and memory
+      report_<time>.html     one set per launch, so -resume keeps the earlier ones
+      timeline_<time>.html
 ```
 
 ---
@@ -281,7 +281,7 @@ analysis/
 
 - **Resources.** `build(cpus=..., memory=...)` sets the default for every step. Nextflow's local executor won't start a task that asks for more than the machine has. To give one step more, add `cpus`/`memory` to that step in `params.json`.
 - **Resuming.** `run_pipeline()` passes `-resume` by default, so after a failure only the unfinished steps run again.
-- **When something fails,** check the terminal output, then `results/logs/trace.txt`, then `.nextflow.log` in the workdir.
+- **When something fails,** check the terminal output, then the newest `results/logs/trace_<time>.txt`, then `.nextflow.log` in the workdir.
 
 ---
 

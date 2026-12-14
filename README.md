@@ -115,7 +115,7 @@ workdir/
     annotation/vep/annotated_<step>.tsv   # VEP's table, one row per variant and transcript
     variants.json
     comparison/<sample>/                  # with compare=True
-    logs/trace.txt, report.html, timeline.html
+    logs/trace_<time>.txt, report_<time>.html, timeline_<time>.html  # one set per launch
 ```
 
 ## Other ways to run
