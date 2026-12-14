@@ -220,8 +220,13 @@ class VariantComparator:
         - Recall = TP / (TP + FN)
         - F1 = 2 * (Precision * Recall) / (Precision + Recall)
 
-        Note: Automatically handles chromosome naming differences (chr20 vs 20)
-        by attempting to normalize the truth VCF if needed.
+        Only PASS calls with an alt genotype are counted (DeepVariant's RefCall
+        and 0/0 records are not calls), and multiallelic records are split first.
+        Metrics are given for all variants, and for SNPs and indels separately
+        under "snps" and "indels".
+
+        Note: Automatically handles chromosome naming differences (chr1 vs 1)
+        by renaming the truth VCF's contigs if needed.
 
         Args:
             truth_vcf: Path to ground truth VCF file
@@ -239,40 +244,21 @@ class VariantComparator:
         # Check if chromosome naming matches between query and truth
         normalized_truth = self._normalize_chromosome_names(truth_vcf, output_path)
 
+        prepared_dir = output_path / "prepared"
+        prepared_dir.mkdir(exist_ok=True)
+        truth = self._prepare_vcf(normalized_truth, prepared_dir / "truth", calls_only=False)
+
         metrics = {}
 
         for vf, pipeline_name in zip(self.variant_files, self.pipeline_names):
-            # Use bcftools isec to find TP, FP, FN
+            query = self._prepare_vcf(vf.path, prepared_dir / pipeline_name, calls_only=True)
             temp_dir = output_path / "temp_isec" / pipeline_name
-            temp_dir.mkdir(parents=True, exist_ok=True)
 
-            # Compare query VCF vs truth VCF (using normalized truth if needed)
-            cmd = ["bcftools", "isec", vf.path, normalized_truth, "-p", str(temp_dir)]
-            subprocess.run(cmd, check=True, capture_output=True)
-
-            def count_vcf_variants(vcf_path):
-                if not vcf_path.exists():
-                    return 0
-                cmd = ["bcftools", "view", "-H", str(vcf_path)]
-                result = subprocess.run(cmd, capture_output=True, text=True, check=True)
-                return len([line for line in result.stdout.split('\n') if line.strip()])
-
-            fp = count_vcf_variants(temp_dir / "0000.vcf")  # Only in query (FP)
-            fn = count_vcf_variants(temp_dir / "0001.vcf")  # Only in truth (FN)
-            tp = count_vcf_variants(temp_dir / "0002.vcf")  # Shared (TP)
-
-            precision = tp / (tp + fp) if (tp + fp) > 0 else 0
-            recall = tp / (tp + fn) if (tp + fn) > 0 else 0
-            f1 = 2 * (precision * recall) / (precision + recall) if (precision + recall) > 0 else 0
-
-            metrics[pipeline_name] = {
-                "true_positives": tp,
-                "false_positives": fp,
-                "false_negatives": fn,
-                "precision": round(precision, 4),
-                "recall": round(recall, 4),
-                "f1": round(f1, 4)
-            }
+            metrics[pipeline_name] = self._isec_metrics(query["all"], truth["all"], temp_dir)
+            for var_type in ["snps", "indels"]:
+                metrics[pipeline_name][var_type] = self._isec_metrics(
+                    query[var_type], truth[var_type], temp_dir / var_type
+                )
 
         # Write metrics
         output_file = output_path / "metrics_vs_truth.json"
@@ -285,8 +271,8 @@ class VariantComparator:
         """
         Normalize chromosome names in truth VCF to match query VCFs.
 
-        Checks if the first query VCF uses 'chr' prefix. If yes and truth doesn't,
-        creates a normalized version of the truth VCF with 'chr' prefix added.
+        Checks if the first query VCF uses 'chr' prefix. If the truth differs,
+        creates a normalized version of the truth VCF with the prefix added or removed.
 
         Args:
             truth_vcf: Path to original truth VCF
@@ -312,27 +298,82 @@ class VariantComparator:
         if query_has_chr == truth_has_chr:
             return truth_vcf
 
-        # Need to normalize - add 'chr' prefix to truth VCF
+        # Need to normalize - add or remove the 'chr' prefix in the truth VCF
         normalized_dir = output_dir / "normalized_truth"
         normalized_dir.mkdir(exist_ok=True)
         normalized_vcf = normalized_dir / "truth_normalized.vcf.gz"
 
-        if query_has_chr and not truth_has_chr:
-            # Add 'chr' prefix to truth VCF chromosomes
-            cmd = f"bcftools annotate --rename-chrs <(echo '20 chr20') {truth_vcf} -Oz -o {normalized_vcf}"
-            subprocess.run(cmd, shell=True, check=True, executable='/bin/bash')
-            # Index the normalized VCF
-            subprocess.run(["bcftools", "index", "-t", str(normalized_vcf)], check=True)
-            return str(normalized_vcf)
-        elif not query_has_chr and truth_has_chr:
-            # Remove 'chr' prefix from truth VCF chromosomes
-            cmd = f"bcftools annotate --rename-chrs <(echo 'chr20 20') {truth_vcf} -Oz -o {normalized_vcf}"
-            subprocess.run(cmd, shell=True, check=True, executable='/bin/bash')
-            # Index the normalized VCF
-            subprocess.run(["bcftools", "index", "-t", str(normalized_vcf)], check=True)
-            return str(normalized_vcf)
+        # Rename every contig in the truth VCF, not just chr20 (MT <-> chrM)
+        cmd = ["bcftools", "index", "-s", truth_vcf]
+        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        contigs = [line.split('\t')[0] for line in result.stdout.split('\n') if line.strip()]
+        if query_has_chr:
+            renames = {c: "chrM" if c == "MT" else f"chr{c}" for c in contigs if not c.startswith("chr")}
+        else:
+            renames = {c: "MT" if c == "chrM" else c[3:] for c in contigs if c.startswith("chr")}
 
-        return truth_vcf
+        rename_file = normalized_dir / "rename_chrs.txt"
+        rename_file.write_text("".join(f"{old} {new}\n" for old, new in renames.items()))
+        cmd = ["bcftools", "annotate", "--rename-chrs", str(rename_file), truth_vcf, "-Oz", "-o", str(normalized_vcf)]
+        subprocess.run(cmd, check=True)
+        # Index the normalized VCF
+        subprocess.run(["bcftools", "index", "-t", "-f", str(normalized_vcf)], check=True)
+        return str(normalized_vcf)
+
+    def _prepare_vcf(self, vcf: str, prefix: Path, calls_only: bool) -> Dict[str, str]:
+        """
+        Split multiallelic records and write all/SNP/indel VCFs for isec.
+        With calls_only, keep only PASS records with an alt genotype.
+
+        Returns:
+            Dict of "all", "snps", "indels" to VCF path
+        """
+        all_vcf = f"{prefix}.vcf.gz"
+        if calls_only:
+            cmd = f"bcftools view -f PASS,. -i 'GT=\"alt\"' {vcf} -Ou | bcftools norm -m -any -Oz -o {all_vcf}"
+        else:
+            cmd = f"bcftools norm -m -any {vcf} -Oz -o {all_vcf}"
+        subprocess.run(cmd, shell=True, check=True, executable='/bin/bash', capture_output=True)
+        subprocess.run(["bcftools", "index", "-t", "-f", all_vcf], check=True)
+
+        paths = {"all": all_vcf}
+        for var_type in ["snps", "indels"]:
+            out = f"{prefix}.{var_type}.vcf.gz"
+            subprocess.run(["bcftools", "view", "-v", var_type, all_vcf, "-Oz", "-o", out], check=True)
+            subprocess.run(["bcftools", "index", "-t", "-f", out], check=True)
+            paths[var_type] = out
+        return paths
+
+    @staticmethod
+    def _isec_metrics(query_vcf: str, truth_vcf: str, temp_dir: Path) -> Dict:
+        """TP/FP/FN, precision, recall and F1 of one VCF vs the truth, using bcftools isec."""
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        cmd = ["bcftools", "isec", query_vcf, truth_vcf, "-p", str(temp_dir)]
+        subprocess.run(cmd, check=True, capture_output=True)
+
+        def count_vcf_variants(vcf_path):
+            if not vcf_path.exists():
+                return 0
+            cmd = ["bcftools", "view", "-H", str(vcf_path)]
+            result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+            return len([line for line in result.stdout.split('\n') if line.strip()])
+
+        fp = count_vcf_variants(temp_dir / "0000.vcf")  # Only in query (FP)
+        fn = count_vcf_variants(temp_dir / "0001.vcf")  # Only in truth (FN)
+        tp = count_vcf_variants(temp_dir / "0002.vcf")  # Shared (TP)
+
+        precision = tp / (tp + fp) if (tp + fp) > 0 else 0
+        recall = tp / (tp + fn) if (tp + fn) > 0 else 0
+        f1 = 2 * (precision * recall) / (precision + recall) if (precision + recall) > 0 else 0
+
+        return {
+            "true_positives": tp,
+            "false_positives": fp,
+            "false_negatives": fn,
+            "precision": round(precision, 4),
+            "recall": round(recall, 4),
+            "f1": round(f1, 4)
+        }
 
     def _load_variants_dataframe(self) -> pd.DataFrame:
         """

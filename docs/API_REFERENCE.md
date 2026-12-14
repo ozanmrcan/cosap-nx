@@ -290,7 +290,7 @@ Builds the list from `results/variants.json`. With `sample`, only that sample's 
 |--------|--------|
 | `compute_statistics(output_dir)` | `variant_counts.tsv`: SNPs, indels, totals |
 | `compute_overlap(output_dir)` | `overlap_summary.json`: pairwise shared/unique counts and Jaccard |
-| `compute_metrics_vs_truth(truth_vcf, output_dir)` | `metrics_vs_truth.json`: TP, FP, FN, precision, recall, F1. Handles `chr20` vs `20` naming. |
+| `compute_metrics_vs_truth(truth_vcf, output_dir)` | `metrics_vs_truth.json`: TP, FP, FN, precision, recall, F1, for all variants and under `snps`/`indels`. Counts PASS calls with an alt genotype only (not DeepVariant's RefCall), splits multiallelic records first. Handles `chr1` vs `1` naming. |
 
 ### Plots
 

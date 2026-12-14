@@ -82,7 +82,7 @@ After variant calling, the workflow writes `results/variants.json`, which lists 
 
 - `variant_counts.tsv`: SNPs, indels and totals per pipeline
 - `overlap_summary.json`: pairwise overlap and Jaccard similarity
-- `metrics_vs_truth.json`: precision, recall and F1, if a truth VCF is given
+- `metrics_vs_truth.json`: precision, recall and F1, if a truth VCF is given, also split into SNPs and indels
 
 For plots or anything else, build the comparator yourself:
 

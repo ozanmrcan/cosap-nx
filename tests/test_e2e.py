@@ -142,14 +142,14 @@ def test_bam_deepvariant(results):
 
     assert count_records(vcf) == 288
     assert count_records(vcf, pass_only=True) == 238
-    assert f1_vs_truth(results, f"{SAMPLE}_bam", "bam_deepvariant") == 0.8605
+    assert f1_vs_truth(results, f"{SAMPLE}_bam", "bam_deepvariant") == 0.9374
 
 
 def test_bam_haplotypecaller(results):
     vcf = results / "vcf" / "haplotypecaller" / f"{SAMPLE}_bam_haplotypecaller.vcf.gz"
 
     assert count_records(vcf) == 247
-    assert f1_vs_truth(results, f"{SAMPLE}_bam", "bam_haplotypecaller") == 0.9359
+    assert f1_vs_truth(results, f"{SAMPLE}_bam", "bam_haplotypecaller") == 0.9325
 
 
 def test_bam_varscan_germline(results):
@@ -157,7 +157,7 @@ def test_bam_varscan_germline(results):
     vcf = results / "vcf" / "varscan_germline" / f"{SAMPLE}_bam_varscan_germline.vcf.gz"
 
     assert count_records(vcf) == 210
-    assert f1_vs_truth(results, f"{SAMPLE}_bam", "bam_varscan_germline") == 0.8677
+    assert f1_vs_truth(results, f"{SAMPLE}_bam", "bam_varscan_germline") == 0.8684
 
 
 def test_fastq_deepvariant(results):
@@ -193,7 +193,7 @@ def test_fastp_haplotypecaller(results):
 
     assert (results / "fastq" / "fastp" / f"trimmed_{SAMPLE}_fastp_1.fastq.gz").exists()
     assert count_records(vcf) == 16
-    assert f1_vs_truth(results, f"{SAMPLE}_fastp", "bwa_haplotypecaller") == 0.1013
+    assert f1_vs_truth(results, f"{SAMPLE}_fastp", "bwa_haplotypecaller") == 0.1004
 
 
 def test_markduplicates(results):
@@ -237,10 +237,10 @@ def test_preprocessing_chain(results):
 
     assert (results / "bam" / "calibrate" / f"calibrated_{SAMPLE}_10p1mb_chain_bwa.bam").exists()
     assert count_records(plain) == 249
-    assert f1_vs_truth(results, f"{SAMPLE}_10p1mb", "bwa_haplotypecaller") == 0.9362
+    assert f1_vs_truth(results, f"{SAMPLE}_10p1mb", "bwa_haplotypecaller") == 0.9328
     # MDUP + BQSR find the one truth indel plain misses (10008921 C>CA) and add one false positive
     assert count_records(chain) == 251
-    assert f1_vs_truth(results, f"{SAMPLE}_10p1mb_chain", "bwa_haplotypecaller") == 0.9364
+    assert f1_vs_truth(results, f"{SAMPLE}_10p1mb_chain", "bwa_haplotypecaller") == 0.9331
 
 
 def test_matrix_3x3(results):
@@ -252,9 +252,9 @@ def test_matrix_3x3(results):
     assert len(overlap) == 36
     # BWA-MEM2 gives the same calls as BWA here; VarScan calls SNPs only, so it misses the 34 truth indels
     assert f1 == {
-        "bwa_deepvariant": 0.8994, "bwa_haplotypecaller": 0.9362, "bwa_varscan_germline": 0.8779,
-        "bwa2_deepvariant": 0.8994, "bwa2_haplotypecaller": 0.9362, "bwa2_varscan_germline": 0.8779,
-        "bowtie2_deepvariant": 0.8813, "bowtie2_haplotypecaller": 0.9503, "bowtie2_varscan_germline": 0.8519,
+        "bwa_deepvariant": 0.9283, "bwa_haplotypecaller": 0.9328, "bwa_varscan_germline": 0.8785,
+        "bwa2_deepvariant": 0.9283, "bwa2_haplotypecaller": 0.9328, "bwa2_varscan_germline": 0.8785,
+        "bowtie2_deepvariant": 0.9328, "bowtie2_haplotypecaller": 0.9487, "bowtie2_varscan_germline": 0.8526,
     }
     assert overlap["bwa2_varscan_germline_vs_bwa_varscan_germline"]["jaccard_similarity"] == 1.0
     assert count_records(results / "vcf" / "varscan_germline" / f"{SAMPLE}_10p1mb_bwa_varscan_germline.vcf.gz") == 205

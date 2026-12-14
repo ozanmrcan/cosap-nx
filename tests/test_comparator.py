@@ -1,4 +1,5 @@
 import json
+import subprocess
 
 import pandas as pd
 import pytest
@@ -13,24 +14,34 @@ def test_metrics_vs_truth(comparator, tmp_path):
     out = comparator.compute_metrics_vs_truth(truth_vcf=str(TRUTH_VCF), output_dir=str(tmp_path))
     metrics = json.loads(out.read_text())
 
-    assert metrics == {
-        "bwa_deepvariant": {
-            "true_positives": 219,
-            "false_positives": 69,
-            "false_negatives": 2,
-            "precision": 0.7604,
-            "recall": 0.991,
-            "f1": 0.8605,
-        },
-        "bwa_haplotypecaller": {
-            "true_positives": 219,
-            "false_positives": 28,
-            "false_negatives": 2,
-            "precision": 0.8866,
-            "recall": 0.991,
-            "f1": 0.9359,
-        },
-    }
+    def counts(m):
+        return [m["true_positives"], m["false_positives"], m["false_negatives"], m["f1"]]
+
+    # DeepVariant's 50 RefCall records are not calls: 4 of them sit on truth sites and were TPs before.
+    # The truth's 2 multiallelic records are split, so the truth has 223 variants.
+    dv, hc = metrics["bwa_deepvariant"], metrics["bwa_haplotypecaller"]
+    assert counts(dv) == [217, 23, 6, 0.9374]
+    assert counts(dv["snps"]) == [184, 7, 4, 0.971]
+    assert counts(dv["indels"]) == [33, 16, 2, 0.7857]
+    assert counts(hc) == [221, 30, 2, 0.9325]
+    assert counts(hc["snps"]) == [187, 9, 1, 0.974]
+    assert counts(hc["indels"]) == [34, 20, 1, 0.764]
+
+
+def test_truth_chr_names(comparator, tmp_path):
+    # Calls use chr1.., a truth with 1.. and MT gets every contig renamed, not just 20
+    truth = tmp_path / "truth.vcf"
+    truth.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=1>\n##contig=<ID=20>\n##contig=<ID=MT>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "1\t100\t.\tA\tG\t.\tPASS\t.\n20\t100\t.\tA\tG\t.\tPASS\t.\nMT\t100\t.\tA\tG\t.\tPASS\t.\n"
+    )
+    subprocess.run(["bgzip", str(truth)], check=True)
+    subprocess.run(["tabix", f"{truth}.gz"], check=True)
+
+    renamed = comparator._normalize_chromosome_names(f"{truth}.gz", tmp_path)
+    out = subprocess.run(["bcftools", "query", "-f", "%CHROM\n", renamed], capture_output=True, text=True, check=True)
+    assert out.stdout.split() == ["chr1", "chr20", "chrM"]
 
 
 def test_overlap(comparator, tmp_path):
@@ -109,6 +120,6 @@ def test_compare_results_per_sample(results):
 
     assert sorted(p.name for p in out.iterdir()) == ["s", "t"]
     metrics = json.loads((out / "s" / "metrics_vs_truth.json").read_text())
-    assert metrics["bwa_deepvariant"]["f1"] == 0.8605
+    assert metrics["bwa_deepvariant"]["f1"] == 0.9374
     assert (out / "s" / "overlap_summary.json").exists()
     assert (out / "t" / "variant_counts.tsv").exists()
